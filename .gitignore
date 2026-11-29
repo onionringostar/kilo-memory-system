@@ -1,0 +1,6 @@
+# Everything personal or generated stays on your PC
+memory/
+settings/
+system/logs/
+system/plugin-log.txt
+*.old
