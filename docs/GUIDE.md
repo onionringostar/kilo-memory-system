@@ -109,8 +109,9 @@ work themselves, and small models also invent problems in audits - treat their f
 
 Things to know about Unsloth:
 
-- **Run the bat every time you switch to a different model.** It asks Unsloth what is loaded and how big
-  the window really is, and writes that into Kilo's `kilo.json` (the old file is kept as `kilo.json.old`).
+- **Run the bat every time you load a different model or add one in Unsloth Studio.** It lists every model Unsloth
+  has, registers all of them in Kilo's `kilo.json` (the old file is kept as `kilo.json.old`), and uses the real window
+  size of the loaded model. Only the model loaded in Unsloth Studio can run, so load the one you pick first.
 - The first run asks for your Unsloth API key (it tells you where to find it).
 - If Kilo says "message too long", the window size is wrong. Create `settings\unsloth-context.txt`
   containing just the real number (for example `50944`) and run the bat again. Raising *Context Length*
