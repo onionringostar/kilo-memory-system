@@ -10,7 +10,7 @@ on your own PC:
 - **A launcher for local Qwen 3.8 27B** (NInfer) with settings tuned for a 16 GB graphics card, and a
   one-click connector for **any model loaded in Unsloth Studio** (Gemma, gpt-oss, ...).
 
-Everything is plain text files you can read and edit in Notepad. No cloud, no accounts, no database.
+Everything is plain text files you can read and edit in Notepad. No cloud, no accounts and no database needed (GitHub backup is optional).
 
 > Made by a hobbyist, for hobbyists. It was built and tested on Windows 11 with an RTX 5070 Ti (16 GB),
 > Kilo Desktop (CLI 7.8), Qwen 3.8 27B in NInfer, and Gemma / gpt-oss in Unsloth Studio. Other setups
@@ -57,11 +57,28 @@ model was unreliable at editing files and using helpers.
 | Say "remember that ..." | It's saved for every future chat |
 | Type `@researcher`, `@builder`, `@checker` | Calls that helper directly |
 
-Your memory lives in the `memory` folder (created on first use; it is **not** uploaded anywhere):
+Your memory lives in the `memory` folder (created on first use; it stays on your PC unless you turn on the optional GitHub backup below):
 
 - `memory\about-me.md` - about you (edit this first!)
 - `memory\projects\<project>\memory.md` - goal, progress, decisions
 - `...\handoff.md`, `...\journal.md`, `...\current-request.md` - written automatically
+
+## Optional: automatic private GitHub backup
+
+Double-click **`Set Up GitHub Backup.bat`** once. It installs Git and the GitHub tool if needed, signs you in
+(a browser page opens), and then, automatically:
+
+- backs up your whole `memory` folder to a **private** repository `kilo-memory-backup`;
+- gives every **new** project you open in Kilo its **own private repository**, with a `README.md`,
+  `docs/CHANGELOG.md` (what was done and when, written after each piece of work) and `docs/PROJECT-NOTES.md`
+  (goal, status, decisions, next steps). The AI also keeps the README up to date as features get finished;
+- uploads in bundles - at most one upload every few minutes, not one per edit.
+
+Nothing is ever made public, and a standard `.gitignore` keeps `.env` files, keys and `node_modules` out.
+To back up an **older** project too, put an empty file named `.kilo-github` in its folder and reopen it in
+Kilo. Folders with more than 400 files, or that already have their own repository, are skipped on purpose.
+To restore on a new PC: `gh repo clone <you>/kilo-memory-backup memory` inside the Memory System folder.
+To switch it off, delete `settings\github-backup.json`.
 
 ## Known limits
 

@@ -41,3 +41,8 @@ Your memory files are shown above. Update them yourself with your file edit tool
   Anything lasting about the PERSON goes here, not in the project memory: diet, habits, hardware, how they like to work, preferences that apply to every project. Example: "remember I'm vegetarian" -> about-the-user file. When the user says "remember ...", save it straight away in the right file.
 - Never save passwords, API keys or other secrets in memory.
 - The journal and hand-off notes are written automatically - do not edit them.
+
+## Keeping the project documented (only if the project folder has a README.md and a docs folder - it is backed up to GitHub)
+- When you finish a feature or milestone, update the project's README.md in the project folder: what the project is (2-3 plain sentences), how to run it, and a short list of features that work. Replace the placeholder text on the first update. Keep it short and true - only describe what exists and was tested.
+- Never put passwords, keys or personal details in the README or any project file.
+- docs/CHANGELOG.md and docs/PROJECT-NOTES.md are written automatically - do not edit them.

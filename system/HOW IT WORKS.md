@@ -22,6 +22,7 @@ remembering; the model is only asked to keep memory.md tidy).
 - `tool.execute.after` collects files changed by edit/write tools (any agent) for the journal.
 - `event` session.idle -> appends a journal entry. session.compacted -> saves the summary as handoff.md.
 - `experimental.session.compacting` adds `compaction.md` so the summary is written as a hand-off.
+- GitHub backup (only if `settings\github-backup.json` has `enabled`): memory folder -> private repo `kilo-memory-backup`; each *new* project folder -> its own private repo (README, .gitignore, `docs/CHANGELOG.md` appended from the journal, `docs/PROJECT-NOTES.md` copied from the project memory). Uploads are debounced (3 min) and use `git`/`gh` found on PATH or in their default install folders. Opt-in for older projects: empty `.kilo-github` file in the folder.
 - Errors are caught and logged to `system\plugin-log.txt`; the plugin never breaks Kilo.
 
 ## Tested

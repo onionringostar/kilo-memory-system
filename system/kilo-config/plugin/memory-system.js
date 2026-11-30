@@ -19,6 +19,7 @@ import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
 import crypto from "node:crypto"
+import { execFile } from "node:child_process"
 
 const HOME = (process.env.MEMORY_SYSTEM_HOME || "F:/Projects/Memory System").replace(/\\/g, "/")
 const MEM = HOME + "/memory"
@@ -92,7 +93,9 @@ function projectFor(dir) {
   if (taken.has(slug)) slug += "-" + crypto.createHash("sha1").update(key).digest("hex").slice(0, 4)
   reg[key] = slug
   write(REGISTRY, JSON.stringify(reg, null, 2))
-  return ensureProject(slug, dir, key)
+  const np = ensureProject(slug, dir, key)
+  np.isNew = true                                  // first time this folder is opened
+  return np
 }
 function ensureProject(slug, dir, key) {
   const folder = PROJECTS + "/" + slug
@@ -120,6 +123,175 @@ function rotateJournal(file) {
   if (cut < 0) return
   append(file.replace(/journal\.md$/, `journal-archive.md`), s.slice(0, cut + 1))
   write(file, "# Journal (automatic)\n(older entries moved to journal-archive.md)\n" + s.slice(cut + 1))
+}
+
+
+// ------------------------------------------------------------------ GitHub backup (optional)
+// Turned on by "Set Up GitHub Backup.bat". Everything goes to PRIVATE repositories on your account:
+//   - your memory folder  -> <you>/kilo-memory-backup
+//   - every NEW project   -> its own repository, with README + docs/ kept up to date
+// Changes are bundled: at most one upload every few minutes, never one per keystroke.
+const SETTINGS = HOME + "/settings"
+const GH_FLAG = SETTINGS + "/github-backup.json"
+const GH_STATE = SETTINGS + "/github-projects.json"
+const GH_BASE = process.env.MEMORY_GITHUB_URL_BASE || "https://github.com/"
+const PUSH_DELAY = Number(process.env.MEMORY_PUSH_DELAY_MS) || 3 * 60 * 1000
+const MEMORY_REPO = "kilo-memory-backup"
+
+function run(cmd, args, cwd, timeout = 90000) {
+  return new Promise((resolve) => {
+    try {
+      execFile(cmd, args, { cwd, timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, so, se) =>
+        resolve({ ok: !err, out: String(so || "").trim(), err: String(se || (err && err.message) || "").trim() }))
+    } catch (e) { resolve({ ok: false, out: "", err: String(e) }) }
+  })
+}
+function readJson(p, d) { try { return JSON.parse(read(p) || "") } catch { return d } }
+
+const tools = { checkedAt: 0, ok: false, git: "git", gh: "gh", owner: "" }
+async function ghReady() {
+  const flag = readJson(GH_FLAG, null)
+  if (!flag || !flag.enabled) return false
+  if (Date.now() - tools.checkedAt < 5 * 60 * 1000) return tools.ok
+  tools.checkedAt = Date.now(); tools.ok = false
+  const local = process.env.LOCALAPPDATA || ""
+  const where = {
+    git: ["git", "C:/Program Files/Git/cmd/git.exe", "C:/Program Files (x86)/Git/cmd/git.exe"],
+    gh: ["gh", "C:/Program Files/GitHub CLI/gh.exe", local + "/Programs/GitHub CLI/gh.exe"],
+  }
+  for (const k of ["git", "gh"]) {
+    let found = ""
+    for (const c of where[k]) { if ((await run(c, ["--version"])).ok) { found = c; break } }
+    if (!found) { log(`GitHub backup is on but ${k} is not installed - run "Set Up GitHub Backup.bat"`); return false }
+    tools[k] = found
+  }
+  if (!(await run(tools.gh, ["auth", "status"])).ok) { log('GitHub backup is on but you are not signed in - run "Set Up GitHub Backup.bat"'); return false }
+  const me = await run(tools.gh, ["api", "user", "--jq", ".login"])
+  if (!me.ok || !me.out) { log("could not read the GitHub account name: " + me.err); return false }
+  tools.owner = me.out
+  await run(tools.gh, ["auth", "setup-git"])
+  tools.ok = true
+  return true
+}
+
+// Makes <dir> a git repository linked to a private GitHub repository. Returns the repo name or "".
+async function ensureRepo(dir, name, desc, reuse) {
+  const { git, gh, owner } = tools
+  if (!fs.existsSync(dir + "/.git")) {
+    const r = await run(git, ["init", "-b", "main"], dir)
+    if (!r.ok) { log(`git init failed in ${dir}: ${r.err}`); return "" }
+  }
+  for (const [k, v] of [["user.name", "Kilo Memory System"], ["user.email", "memory-system@users.noreply.github.com"]]) {
+    if (!(await run(git, ["config", k], dir)).out) await run(git, ["config", k, v], dir)
+  }
+  const rem = await run(git, ["remote", "get-url", "origin"], dir)
+  if (rem.ok && rem.out) return rem.out
+  const exists = async (n) => (await run(gh, ["repo", "view", `${owner}/${n}`], dir)).ok
+  let repo = name
+  if (!reuse && (await exists(repo))) repo = name + "-" + crypto.createHash("sha1").update(dir).digest("hex").slice(0, 4)
+  if (!(await exists(repo))) {
+    const c = await run(gh, ["repo", "create", `${owner}/${repo}`, "--private", "--description", desc], dir)
+    if (!c.ok) { log(`could not create GitHub repo ${repo}: ${c.err}`); return "" }
+    log(`created private GitHub repo ${owner}/${repo}`)
+  }
+  const a = await run(git, ["remote", "add", "origin", `${GH_BASE}${owner}/${repo}.git`], dir)
+  if (!a.ok) { log(`git remote add failed: ${a.err}`); return "" }
+  return repo
+}
+
+async function commitPush(dir, msg) {
+  const { git } = tools
+  await run(git, ["add", "-A"], dir)
+  const st = await run(git, ["status", "--porcelain"], dir)
+  if (st.out) {
+    const c = await run(git, ["commit", "-m", msg], dir)
+    if (!c.ok) { log(`git commit failed in ${dir}: ${c.err}`); return false }
+  }
+  let p = await run(git, ["push", "-u", "origin", "HEAD:main"], dir, 120000)
+  if (!p.ok && /rejected|non-fast-forward|fetch first/i.test(p.err)) {   // e.g. restored on a new PC
+    const pl = await run(git, ["pull", "--rebase", "origin", "main"], dir, 120000)
+    if (!pl.ok) { await run(git, ["rebase", "--abort"], dir); log(`could not merge with GitHub in ${dir}: ${pl.err}`); return false }
+    p = await run(git, ["push", "-u", "origin", "HEAD:main"], dir, 120000)
+  }
+  if (!p.ok) { log(`git push failed in ${dir}: ${p.err}`); return false }
+  if (st.out) log(`uploaded to GitHub: ${dir}`)
+  return true
+}
+
+const pushTimers = new Map()
+function schedulePush(key, fn) {
+  if (pushTimers.has(key)) return
+  const t = setTimeout(async () => {
+    pushTimers.delete(key)
+    try { await fn() } catch (e) { log(`github push (${key}) failed: ${e}`) }
+  }, PUSH_DELAY)
+  if (t.unref) t.unref()
+  pushTimers.set(key, t)
+}
+
+async function pushMemory(msg) {
+  if (!(await ghReady())) return
+  const repo = await ensureRepo(MEM, MEMORY_REPO, "Private backup of my Kilo AI memory (Memory System)", true)
+  if (!repo) return
+  if (!fs.existsSync(MEM + "/README.md")) write(MEM + "/README.md",
+    "# My AI memory (private backup)\n\nAutomatic backup of the Memory System `memory` folder.\n\n" +
+    "- `about-me.md` - what the AI knows about me\n- `projects/<name>/` - memory, journal and hand-off notes per project\n\n" +
+    "## Restore on a new PC\nInstall the Memory System, then in its folder run:\n\n    gh repo clone " + tools.owner + "/" + MEMORY_REPO + " memory\n")
+  await commitPush(MEM, msg || `Memory update ${stamp()}`)
+}
+
+// ---- per-project repositories
+const BAD_FOLDERS = new Set(["downloads", "documents", "desktop", "pictures", "videos", "music", "appdata", "onedrive", "program files", "windows"])
+function tooBig(dir) {
+  let n = 0
+  const walk = (d) => {
+    let list = []
+    try { list = fs.readdirSync(d, { withFileTypes: true }) } catch { return }
+    for (const e of list) {
+      if (e.name === ".git" || e.name === "node_modules") continue
+      if (e.isDirectory()) walk(d + "/" + e.name); else n++
+      if (n > 400) return
+    }
+  }
+  walk(dir)
+  return n > 400
+}
+function scaffoldProject(p, dir) {
+  if (!fs.existsSync(dir + "/README.md")) write(dir + "/README.md",
+    `# ${p.name}\n\n> Started ${stamp()} with Kilo and the Memory System.\n\n## What this is\n_(The AI fills this in as the project takes shape.)_\n\n` +
+    `## How to run it\n_(Added once there is something to run.)_\n\n## Progress\n` +
+    `- [docs/CHANGELOG.md](docs/CHANGELOG.md) - automatic log of what was done and when\n` +
+    `- [docs/PROJECT-NOTES.md](docs/PROJECT-NOTES.md) - goal, status, decisions and next steps\n`)
+  if (!fs.existsSync(dir + "/.gitignore")) write(dir + "/.gitignore",
+    "# secrets and clutter never go to GitHub\n.env\n.env.*\n*.key\n*.pem\nnode_modules/\n__pycache__/\n*.pyc\n.venv/\nvenv/\n*.log\n.DS_Store\nThumbs.db\ntemp/\n")
+  if (!fs.existsSync(dir + "/docs/CHANGELOG.md")) write(dir + "/docs/CHANGELOG.md", "# Changelog (written automatically after every piece of work)\n\n")
+  syncNotes(p, dir)
+}
+function syncNotes(p, dir) {
+  const m = read(p.memory).split("\n").filter((l) => !/^Folder:/i.test(l)).join("\n").trim()
+  if (m) write(dir + "/docs/PROJECT-NOTES.md", m + "\n")
+}
+// Called when a project opens. Returns true if this project is backed up to its own repo.
+async function setupProjectRepo(p, dir) {
+  const key = normDir(dir).toLowerCase()
+  const state = readJson(GH_STATE, {})
+  if (state[key]) return true
+  if (!(p.isNew || fs.existsSync(dir + "/.kilo-github"))) return false
+  const n = normDir(dir).toLowerCase(), h = normDir(HOME).toLowerCase()
+  if (isGeneralDir(dir) || n === h || n.startsWith(h + "/") || BAD_FOLDERS.has(path.basename(n)) || !fs.existsSync(dir)) return false
+  if (!(await ghReady())) return false
+  if (tooBig(dir)) { log(`GitHub backup skipped for ${dir}: folder has more than 400 files (put one project per folder)`); return false }
+  if (fs.existsSync(dir + "/.git")) {
+    const r = await run(tools.git, ["remote", "get-url", "origin"], dir)
+    if (r.ok && r.out) { log(`GitHub backup skipped for ${dir}: it already has its own repository`); return false }
+  }
+  scaffoldProject(p, dir)
+  const repo = await ensureRepo(dir, p.slug, `${p.name} - built with Kilo and the Memory System`, false)
+  if (!repo) return false
+  state[key] = { repo, since: stamp() }
+  write(GH_STATE, JSON.stringify(state, null, 2))
+  await commitPush(dir, "Start project")
+  return true
 }
 
 // ------------------------------------------------------------------ what the AI is told
@@ -182,6 +354,15 @@ const server = async (ctx) => {
   const agentModes = {}                 // from config: name -> mode
   const helpersUsed = []                // helpers the main agent called since the last journal entry
   const S = (id) => { if (!sessions.has(id)) sessions.set(id, {}); return sessions.get(id) }
+  let managed = false                   // is this project backed up to its own GitHub repo?
+  let commitMsg = "Update"
+  const touchMemory = () => schedulePush("memory", () => pushMemory(`Memory update ${stamp()}`))
+  const touchProject = () => { if (managed) schedulePush("project:" + dir, async () => {
+    if (!(await ghReady())) return
+    syncNotes(project, dir)
+    await commitPush(dir, `${commitMsg} (${stamp()})`)
+  }) }
+  setupProjectRepo(project, dir).then((ok) => { managed = ok; touchMemory() }).catch((e) => log("github setup failed: " + e))
   const isHelperAgent = (agent) => !!agent && (HELPERS.has(agent) || agentModes[agent] === "subagent")
 
   function writeJournal(id) {
@@ -202,6 +383,12 @@ const server = async (ctx) => {
     if (!fs.existsSync(project.journal)) write(project.journal, "# Journal (automatic - written after every reply)\n\n")
     append(project.journal, entry)
     rotateJournal(project.journal)
+    if (managed) {
+      if (!fs.existsSync(dir + "/docs/CHANGELOG.md")) write(dir + "/docs/CHANGELOG.md", "# Changelog (written automatically after every piece of work)\n\n")
+      append(dir + "/docs/CHANGELOG.md", entry + "\n")
+    }
+    commitMsg = oneLine(s.request, 60) || "Update"
+    touchMemory(); touchProject()
     s.request = ""
   }
 
@@ -241,6 +428,7 @@ const server = async (ctx) => {
     if (!text || text.trim().length < 40) return
     write(project.handoff, `Saved automatically ${stamp()} when a long chat was compacted.\n\n${text.trim()}\n`)
     log(`hand-off note saved (${text.length} chars)`)
+    touchMemory()
   }
 
   return {
@@ -293,7 +481,8 @@ const server = async (ctx) => {
       const f = a.filePath || a.file_path || a.path || a.file
       if (!f || typeof f !== "string") return
       const abs = normDir(path.isAbsolute(f) ? f : path.join(dir, f))
-      if (abs.toLowerCase().startsWith(normDir(MEM).toLowerCase())) return   // memory edits are not "work"
+      if (abs.toLowerCase().startsWith(normDir(MEM).toLowerCase())) { touchMemory(); return }   // memory edits are not "work"
+      if (!/\/\.git\//.test(abs)) touchProject()
       const rel = path.relative(normDir(dir), abs).replace(/\\/g, "/")
       changedFiles.add(rel && !rel.startsWith("..") ? rel : win(abs))
     }),
