@@ -87,7 +87,11 @@ $out = [Math]::Min(16384, [int]($ctx / 4))
 # 4. Write the Unsloth part of Kilo's settings (kilo.json; your main settings in kilo.jsonc are untouched)
 $models = [ordered]@{}
 $seen = @{}
-foreach ($m in $loaded) {
+# Register EVERY model Unsloth knows about, so you can pick any of them in Kilo's menu.
+# (Only one fits in graphics memory at a time: load the one you pick in Unsloth Studio first.)
+$register = @($all)
+if ($register.Count -eq 0) { $register = $loaded }
+foreach ($m in $register) {
     $short = ($m.id -split "/")[-1]
     if ($seen.ContainsKey($short)) { continue }      # Unsloth lists the same model twice (with and without "unsloth/")
     $seen[$short] = $true
@@ -114,8 +118,13 @@ if (Test-Path $Target) { Copy-Item $Target "$Target.old" -Force }      # keep th
 [IO.File]::WriteAllText((Join-Path $Root "settings\model-context.txt"), "$ctx", (New-Object Text.UTF8Encoding $false))
 
 Say ""
-Say "Done! Kilo can now use:" "Green"
-foreach ($m in $loaded) { Say "   $($m.id)   (context: $ctx tokens - from $ctxFrom)" "Green" }
+Say "Done! Kilo can now use $($models.Count) Unsloth model(s):" "Green"
+foreach ($id in $models.Keys) {
+    $isLoaded = @($loaded | Where-Object { $_.id -eq $id }).Count -gt 0
+    $tag = if ($isLoaded) { "loaded now" } else { "load it in Unsloth Studio first" }
+    Say "   $id   ($tag)" "Green"
+}
+Say "   Window size used for all of them: $ctx tokens (from $ctxFrom)" "Green"
 if ($ctx -lt 60000) { Say "   Tip: this model only holds about $ctx tokens at once. In Unsloth Studio, raise 'Context Length' in the model settings to 65536 if it loads, then run this again - big jobs (audits) work much better." "Yellow" }
 Say "   If Kilo still says 'message too long', create a text file settings\unsloth-context.txt containing just the real number (for example 50944) and run this again." "DarkGray"
 Say ""
