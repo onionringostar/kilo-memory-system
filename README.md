@@ -98,4 +98,5 @@ To switch it off, delete `settings\github-backup.json`.
 - *"Start AI" can't start:* close programs using the graphics card (Unsloth Studio, games) and retry.
 - *Something odd happened:* look at `system\plugin-log.txt` (created when the plugin runs).
 
-How it works inside: [`system/HOW IT WORKS.md`](system/HOW%20IT%20WORKS.md). License: MIT.
+**Full guide** (how it works, daily use, customising, adding helpers, troubleshooting): [`docs/GUIDE.md`](docs/GUIDE.md).
+Inner workings for maintainers: [`system/HOW IT WORKS.md`](system/HOW%20IT%20WORKS.md). Self-test: `node system/tests/test-plugin.mjs`. License: MIT.
