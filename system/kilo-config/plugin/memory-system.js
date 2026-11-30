@@ -147,6 +147,7 @@ function run(cmd, args, cwd, timeout = 90000) {
   })
 }
 function readJson(p, d) { try { return JSON.parse(read(p) || "") } catch { return d } }
+function ghEnabled() { const f = readJson(GH_FLAG, null); return !!(f && f.enabled) }
 
 const tools = { checkedAt: 0, ok: false, git: "git", gh: "gh", owner: "" }
 async function ghReady() {
@@ -204,7 +205,11 @@ async function commitPush(dir, msg) {
   await run(git, ["add", "-A"], dir)
   const st = await run(git, ["status", "--porcelain"], dir)
   if (st.out) {
-    const c = await run(git, ["commit", "-m", msg], dir)
+    let c = await run(git, ["commit", "-m", msg], dir)
+    if (!c.ok && /index\.lock|another git process/i.test(c.err)) {      // another Kilo window is using this repo
+      await new Promise((r) => setTimeout(r, 3000))
+      c = await run(git, ["commit", "-m", msg], dir)
+    }
     if (!c.ok) { log(`git commit failed in ${dir}: ${c.err}`); return false }
   }
   let p = await run(git, ["push", "-u", "origin", "HEAD:main"], dir, 120000)
@@ -220,7 +225,7 @@ async function commitPush(dir, msg) {
 
 const pushTimers = new Map()
 function schedulePush(key, fn) {
-  if (pushTimers.has(key)) return
+  if (pushTimers.has(key) || !ghEnabled()) return
   const t = setTimeout(async () => {
     pushTimers.delete(key)
     try { await fn() } catch (e) { log(`github push (${key}) failed: ${e}`) }
@@ -294,6 +299,56 @@ async function setupProjectRepo(p, dir) {
   return true
 }
 
+
+// ------------------------------------------------------------------ keeping every request small enough
+// A single step can add a lot (several files read at once). If the request is bigger than the model's
+// window the model server refuses it ("message too long") and even compaction can't rescue the chat,
+// because compaction needs the whole chat too. So before every request we shrink the OLDEST tool results
+// (file contents, command output) until the chat fits. Your files are untouched; the AI just re-reads
+// something if it needs it again.
+const CTX_FILE = SETTINGS_DIR() + "/model-context.txt"
+function SETTINGS_DIR() { return HOME + "/settings" }
+const CHARS_PER_TOKEN = 3.2            // pessimistic, code and non-English text use more tokens per character
+const FIXED_OVERHEAD = 18000           // tool descriptions + rules + memory sent with every request
+const OUTPUT_RESERVE = 12288
+const MAX_ONE_TOOL_OUTPUT = 12000      // characters
+function windowTokens() {
+  const n = parseInt((read(CTX_FILE) || "").trim(), 10)
+  return n >= 8192 ? n : 65536
+}
+function partChars(p) {
+  if (!p) return 0
+  if (p.type === "text") return (p.text || "").length
+  if (p.type === "tool" && p.state) {
+    let n = 0
+    try { n += JSON.stringify(p.state.input || {}).length } catch {}
+    if (p.state.status === "completed" && typeof p.state.output === "string") n += p.state.output.length
+    return n
+  }
+  return 0
+}
+function shrinkMessages(messages) {
+  const budgetChars = Math.max(12000, windowTokens() - FIXED_OVERHEAD - OUTPUT_RESERVE) * CHARS_PER_TOKEN
+  let total = 0
+  for (const m of messages) for (const p of m.parts || []) total += partChars(p)
+  if (total <= budgetChars) return 0
+  let trimmed = 0
+  const lastIdx = messages.length - 1
+  for (let i = 0; i < lastIdx && total > budgetChars; i++) {       // oldest first, never the newest message
+    for (const p of messages[i].parts || []) {
+      if (total <= budgetChars) break
+      if (p.type !== "tool" || !p.state || p.state.status !== "completed" || typeof p.state.output !== "string") continue
+      if (p.state.output.length <= 400) continue
+      const keep = p.state.output.slice(0, 300)
+      const note = "\n...[older result removed to save space - run the tool again if you need it]"
+      total -= p.state.output.length - (keep.length + note.length)
+      p.state.output = keep + note
+      trimmed++
+    }
+  }
+  return trimmed
+}
+
 // ------------------------------------------------------------------ what the AI is told
 function rulesFile(name) { return read(HOME + "/system/rules/" + name) }
 
@@ -327,6 +382,7 @@ function mainSnapshot(p) {
     "",
     ...(currentRequest(p) ? [
       "## The user's latest big request, word for word (saved automatically so nothing gets lost when the chat is squeezed)",
+      "This is only what the user ASKED FOR at that time. It is NOT a description of the project as it is now: statements in it about the code (names, bugs, gotchas) may be wrong or out of date - check the real files before relying on them.",
       "Check EVERY requirement in it before you say the work is finished. If the project memory says it is already finished, ignore this.",
       currentRequest(p), "",
     ] : []),
@@ -420,13 +476,13 @@ const server = async (ctx) => {
       path: { id },
       body: { parts: [{ type: "text", text: kind === "long"
         ? "Your thinking got too long and was cut off. Don't plan everything at once. Write a todo list of at most 8 short items right now, then do the first item immediately. Hand big or file-heavy parts to your helpers (builder / researcher). Keep your thinking short from now on."
-        : "Carry on - do the next step now. Don't stop to announce what you will do, just do it. Stop only when everything is finished and checked (then say so in a few words), or if you truly need an answer from me." }] },
+        : "If I only asked you to look, check, review, explain or report, and you have already given that answer, STOP now - do not start changing or fixing anything. Otherwise carry on: do the next step now, don't announce what you will do, just do it. Stop only when everything I asked for is finished and checked (then say so in a few words), or if you truly need an answer from me." }] },
     })
   }
 
   function saveHandoff(text) {
     if (!text || text.trim().length < 40) return
-    write(project.handoff, `Saved automatically ${stamp()} when a long chat was compacted.\n\n${text.trim()}\n`)
+    write(project.handoff, `Saved automatically ${stamp()} when a long chat was compacted. (Written by the AI from memory of the chat: anything not marked as checked may be wrong.)\n\n${text.trim()}\n`)
     log(`hand-off note saved (${text.length} chars)`)
     touchMemory()
   }
@@ -469,7 +525,17 @@ const server = async (ctx) => {
       output.system.push(s.snapshot)
     }),
 
-    "tool.execute.after": safe("tool.execute.after", async (input) => {
+    "experimental.chat.messages.transform": safe("messages.transform", async (_input, output) => {
+      if (!output || !Array.isArray(output.messages)) return
+      const n = shrinkMessages(output.messages)
+      if (n) log(`chat was getting too big for the model: shrank ${n} older tool result(s) for this request`)
+    }),
+
+    "tool.execute.after": safe("tool.execute.after", async (input, output) => {
+      if (output && typeof output.output === "string" && output.output.length > MAX_ONE_TOOL_OUTPUT) {
+        output.output = output.output.slice(0, MAX_ONE_TOOL_OUTPUT) +
+          "\n...[output cut to protect the chat's memory - ask for a smaller part (a line range, a narrower search)]"
+      }
       if (input.sessionID && sessions.has(input.sessionID)) {
         const s = S(input.sessionID)
         s.toolsSinceCompact = (s.toolsSinceCompact || 0) + 1

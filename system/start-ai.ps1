@@ -38,6 +38,8 @@ $Model     = Join-Path $NInfer "models\qwen3_8_27b.ninfer"
 $Port      = 8080
 $Context   = 65536                                     # must match "limit.context" in kilo.jsonc
 $ModeFile  = Join-Path $Root "settings\gpu-mode.txt"
+# Tell the memory plugin how big this model's window is (it keeps every request below it)
+[IO.File]::WriteAllText((Join-Path $Root "settings\model-context.txt"), "65536", (New-Object Text.UTF8Encoding $false))
 $LogDir    = Join-Path $Root "system\logs"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Root "settings") | Out-Null

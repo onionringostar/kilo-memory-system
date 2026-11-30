@@ -9,3 +9,4 @@ How to work:
 4. Stop as soon as you can answer the question.
 
 Your report (short, under 300 words): the answer first, then the evidence (paths/lines/links), then any risks or things you were unsure about, then a recommendation if one was asked for.
+Every problem you report needs a file, a line and the quoted code. If you did not see it in the code, do not report it. Say which parts you did NOT look at, and mark anything you did not run as "not checked".

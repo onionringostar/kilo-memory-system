@@ -50,26 +50,47 @@ $loaded = @($all | Where-Object { $_.loaded -eq $true })
 if ($loaded.Count -eq 0) { $loaded = $all }
 if ($loaded.Count -eq 0) { Say "Unsloth has no model loaded. Load one in Unsloth Studio, then run this again." "Red"; Read-Host "Press Enter to close"; exit 1 }
 
-# 3. Work out the context size (how much the model can hold in mind at once)
-$ctx = 0
-foreach ($m in $loaded) {
-    foreach ($f in @("context_length", "n_ctx", "max_context_length", "context_window")) {
-        if ($m.$f -and [int]$m.$f -gt $ctx) { $ctx = [int]$m.$f }
-    }
-    if ($m.meta -and $m.meta.n_ctx -and [int]$m.meta.n_ctx -gt $ctx) { $ctx = [int]$m.meta.n_ctx }
+# 3. Work out the context size = how much the model can REALLY hold right now.
+#    (The model files advertise their maximum, e.g. 262144, but Unsloth usually loads them with much less.
+#     If Kilo believes the big number it never squeezes the chat in time and you get "message too long".)
+$ctx = 0; $ctxFrom = ""
+$OverrideFile = Join-Path $Root "settings\unsloth-context.txt"
+if (Test-Path $OverrideFile) {
+    $o = 0; if ([int]::TryParse((Get-Content $OverrideFile -Raw).Trim(), [ref]$o) -and $o -ge 4096) { $ctx = $o; $ctxFrom = "settings\unsloth-context.txt" }
 }
 if ($ctx -le 0) {
-    try {
-        $props = Invoke-RestMethod -Uri "$Base/props" -Headers $headers -TimeoutSec 5
-        if ($props.default_generation_settings.n_ctx) { $ctx = [int]$props.default_generation_settings.n_ctx }
-    } catch {}
+    foreach ($u in @("$Base/props", "$Base/v1/props", "$Base/slots")) {
+        try {
+            $props = Invoke-RestMethod -Uri $u -Headers $headers -TimeoutSec 5
+            $n = 0
+            if ($props.default_generation_settings.n_ctx) { $n = [int]$props.default_generation_settings.n_ctx }
+            elseif ($props.n_ctx) { $n = [int]$props.n_ctx }
+            elseif (@($props).Count -gt 0 -and @($props)[0].n_ctx) { $n = [int]@($props)[0].n_ctx }
+            if ($n -ge 4096) { $ctx = $n; $ctxFrom = "Unsloth (loaded size)"; break }
+        } catch {}
+    }
 }
-if ($ctx -le 0) { $ctx = 32768 }
+if ($ctx -le 0) {
+    foreach ($m in $loaded) {
+        foreach ($f in @("loaded_context_length", "n_ctx", "context_length", "max_context_length", "context_window")) {
+            if ($m.$f -and [int]$m.$f -gt $ctx) { $ctx = [int]$m.$f }
+        }
+        if ($m.meta -and $m.meta.n_ctx -and [int]$m.meta.n_ctx -gt $ctx) { $ctx = [int]$m.meta.n_ctx }
+    }
+    $ctxFrom = "model file (maximum, may be more than is really loaded)"
+    # Be careful: assume a modest window, so Kilo squeezes the chat early enough.
+    if ($ctx -gt 49152) { $ctx = 49152; $ctxFrom = "safe default (Unsloth did not say how much is loaded)" }
+}
+if ($ctx -le 0) { $ctx = 32768; $ctxFrom = "safe default" }
 $out = [Math]::Min(16384, [int]($ctx / 4))
 
 # 4. Write the Unsloth part of Kilo's settings (kilo.json; your main settings in kilo.jsonc are untouched)
 $models = [ordered]@{}
+$seen = @{}
 foreach ($m in $loaded) {
+    $short = ($m.id -split "/")[-1]
+    if ($seen.ContainsKey($short)) { continue }      # Unsloth lists the same model twice (with and without "unsloth/")
+    $seen[$short] = $true
     $models[$m.id] = [ordered]@{
         name = "$($m.id) (Unsloth)"; tool_call = $true; reasoning = $true; attachment = $true
         modalities = [ordered]@{ input = @("text", "image"); output = @("text") }
@@ -88,11 +109,15 @@ $config = [ordered]@{
     }
 }
 New-Item -ItemType Directory -Force -Path $KiloDir | Out-Null
+if (Test-Path $Target) { Copy-Item $Target "$Target.old" -Force }      # keep the previous version
 [IO.File]::WriteAllText($Target, ($config | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $Root "settings\model-context.txt"), "$ctx", (New-Object Text.UTF8Encoding $false))
 
 Say ""
 Say "Done! Kilo can now use:" "Green"
-foreach ($m in $loaded) { Say "   $($m.id)   (context: $ctx tokens)" "Green" }
+foreach ($m in $loaded) { Say "   $($m.id)   (context: $ctx tokens - from $ctxFrom)" "Green" }
+if ($ctx -lt 60000) { Say "   Tip: this model only holds about $ctx tokens at once. In Unsloth Studio, raise 'Context Length' in the model settings to 65536 if it loads, then run this again - big jobs (audits) work much better." "Yellow" }
+Say "   If Kilo still says 'message too long', create a text file settings\unsloth-context.txt containing just the real number (for example 50944) and run this again." "DarkGray"
 Say ""
 Say "Next:" "White"
 Say "  1. Close Kilo completely and open it again (so it sees the new model)."

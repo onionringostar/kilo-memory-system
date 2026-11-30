@@ -45,6 +45,8 @@ try {
     Say "  Done. Close Kilo completely and open it again." "Green"
     Say "  Memory folder: $Root\memory" "Green"
     Say "  Tip: open memory\about-me.md in Notepad and tell the AI about yourself." "Green"
+    Say "  Next: 'Start AI.bat' (local Qwen) or 'Use Unsloth Model.bat' (Unsloth Studio models)." "Green"
+    Say "  Optional: 'Set Up GitHub Backup.bat' keeps a private online backup of your memory and projects." "Green"
 } catch {
     Say "Repair failed: $($_.Exception.Message)" "Red"
 }

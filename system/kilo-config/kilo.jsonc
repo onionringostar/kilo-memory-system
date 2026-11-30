@@ -51,7 +51,7 @@
   },
 
   // Keep long command outputs from flooding the AI's memory.
-  "tool_output": { "max_lines": 300, "max_bytes": 24000 },
+  "tool_output": { "max_lines": 200, "max_bytes": 12000 },
 
   // Tools a local model does not need. Hiding them saves a lot of space
   // in the AI's memory (about 5,000 tokens on every single request).

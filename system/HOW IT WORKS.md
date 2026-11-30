@@ -23,6 +23,10 @@ remembering; the model is only asked to keep memory.md tidy).
 - `event` session.idle -> appends a journal entry. session.compacted -> saves the summary as handoff.md.
 - `experimental.session.compacting` adds `compaction.md` so the summary is written as a hand-off.
 - GitHub backup (only if `settings\github-backup.json` has `enabled`): memory folder -> private repo `kilo-memory-backup`; each *new* project folder -> its own private repo (README, .gitignore, `docs/CHANGELOG.md` appended from the journal, `docs/PROJECT-NOTES.md` copied from the project memory). Uploads are debounced (3 min) and use `git`/`gh` found on PATH or in their default install folders. Opt-in for older projects: empty `.kilo-github` file in the folder.
+- `experimental.chat.messages.transform` shrinks the oldest completed tool results (to ~300 characters) whenever the estimated request would exceed `window - 18k overhead - 12k output` tokens (window from `settings\model-context.txt`, written by both launchers; default 65536). The newest message is never touched. `tool.execute.after` also cuts any single tool result over 12,000 characters. Reason: one step with many parallel file reads can exceed the window, and then even compaction fails because it needs the whole chat.
+- The "carry on" nudge says to STOP if the user only asked for a check/review and it was answered (the AI used to start fixing things unasked).
+- The saved big request is labelled as "what the user asked, not a description of the code" (a model once reported a problem that only existed in the request text).
+- Tests: `node system\tests\test-plugin.mjs` (temp folder, fake gh, no side effects).
 - Errors are caught and logged to `system\plugin-log.txt`; the plugin never breaks Kilo.
 
 ## Tested
