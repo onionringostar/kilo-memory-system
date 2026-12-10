@@ -14,7 +14,7 @@ Every problem needs: file, line, the quoted code, why it is a problem, how serio
 If you did not see it in the code, do not report it. List the files you did not look at.
 REPORT: under 300 words, most serious first.
 ```
-   Up to 2 researchers can run at once.
+   Send them ONE AT A TIME, in the foreground (never in the background), and wait for each report before the next.
 3. Combine the reports into one short list for the user: most serious first, each with file, line and a one-line plain-English explanation. Drop anything without a file and line. Say what was not reviewed.
 4. STOP. Do not fix anything and do not create tasks for fixes. Offer: "Want me to fix any of these?"
 5. Save one memory line, kind "fact": "Audit on <date> found <n> issues; see the latest researcher reports".

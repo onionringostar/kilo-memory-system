@@ -122,6 +122,9 @@ await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_
 const reps = fs.existsSync(`${P}/reports`) ? fs.readdirSync(`${P}/reports`) : []
 ok(reps.length === 1 && /PASS - ran it/.test(read(`${P}/reports/${reps[0]}`)), "every helper report is saved automatically")
 
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "researcher", prompt: "look" } }, { output: "Background task started (task_id: abc, state: running)", metadata: { state: "running" } })
+ok((fs.readdirSync(`${P}/reports`)).length === 1, "a 'background task started' placeholder is not saved as a report")
+
 console.log("Journal and nudges")
 await say("s1", "coordinator", "add a title")
 await h["tool.execute.after"]({ sessionID: "s1", tool: "write", args: { filePath: PROJ + "/index.html" } }, { output: "ok" })

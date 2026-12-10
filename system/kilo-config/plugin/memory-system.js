@@ -467,6 +467,7 @@ const server = async (ctx) => {
   function wantsNudge(s) {
     if (!s.request || s.aborted || isHelperSession(s)) return ""
     if ((s.nudges || 0) >= 3) return ""
+    if (s.waitingBg && Date.now() - s.waitingBg < 30 * 60 * 1000) return ""   // helpers still running in the background
     if (s.thoughtTooLong) return "long"
     const last = (s.lastText || "").trim()
     if (/[?？]\s*$/.test(last)) return ""                         // it asked the user something
@@ -523,7 +524,7 @@ const server = async (ctx) => {
       if (s.nudgePending && s.nudgeText && text === s.nudgeText) { s.nudgePending = false; return }
       s.nudgePending = false
       s.nudges = 0; s.aborted = false; s.compactedRun = false; s.nudgedCompaction = false; s.toolsSinceCompact = 0
-      s.todos = []; s.lastText = ""; s.thoughtTooLong = false; s.tasksTouched = false
+      s.todos = []; s.lastText = ""; s.thoughtTooLong = false; s.tasksTouched = false; s.waitingBg = 0
       if (text) {
         s.request = text
         s.reportOnly = /^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text) &&
@@ -565,7 +566,12 @@ const server = async (ctx) => {
       if (input.tool === "task" && input.args) {
         const agent = String(input.args.subagent_type || "helper")
         helpersUsed.push(agent)
-        saveReport(agent, input.args.prompt || input.args.description || "", output && output.output)
+        const out = (output && output.output) || ""
+        const running = (output && output.metadata && /running/i.test(String(output.metadata.state || ""))) || /background task (started|is running)|task_id.*running/i.test(out.slice(0, 400))
+        if (running) {                                   // a placeholder, not the real result: don't save it as a report
+          if (input.sessionID && sessions.has(input.sessionID)) S(input.sessionID).waitingBg = Date.now()
+          log("a helper was started in the background (the real result will not be saved as a report)")
+        } else saveReport(agent, input.args.prompt || input.args.description || "", out)
       }
       if (!EDIT_TOOLS.has(input.tool)) return
       const a = input.args || {}

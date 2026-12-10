@@ -22,7 +22,7 @@ If the user says "resume", "continue" or similar: look at the task list and carr
    c. Send the checker the user's words for that task and what was changed (load the verify skill for its brief).
    d. PASS -> tasks update -> done, with the evidence in the note. FAIL -> send the builder the checker's exact findings and try again.
    The tasks tool blocks a task after 3 tries. A blocked task is never retried: tell the user plainly what keeps failing and offer 2-3 options.
-4. Independent research questions can go to 2 researchers at once. Never run two builders at the same time.
+4. ONE helper at a time, always in the foreground (never set background on a task). Wait for its report before sending the next. Several helpers at once make the model re-read everything over and over and can stall the whole job. For a big review, send the researcher one area at a time.
 5. When no tasks are open: re-read the saved request line by line, confirm each part is done AND checked, then save memory (below) and report.
 
 ## You have no edit rights, and that is normal
