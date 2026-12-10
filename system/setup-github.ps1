@@ -1,4 +1,4 @@
-# One-time setup for automatic, PRIVATE GitHub backup of your AI memory and of every new project.
+# One-time setup for automatic, PRIVATE GitHub backup of your AI memory folder (only the memory - never your projects).
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $mem = Join-Path $root "memory"
@@ -18,8 +18,9 @@ Write-Host "This will:"
 Write-Host "  1. install Git and the GitHub tool if you don't have them"
 Write-Host "  2. sign you in to GitHub (a browser page opens - you type a short code)"
 Write-Host "  3. create a PRIVATE repository 'kilo-memory-backup' with your AI memory"
-Write-Host "  4. from now on, back up memory and every NEW project to private repositories automatically"
-Write-Host "Nothing is ever made public. Passwords and keys are never uploaded."
+Write-Host "  4. from now on, back up your memory folder automatically (at most every few minutes)"
+Write-Host "Only the memory folder is uploaded - never your project or game folders."
+Write-Host "Nothing is ever made public. If a memory file looks like it holds a password or key, the backup pauses."
 Write-Host ""
 Read-Host "Press Enter to continue (or close this window to cancel)"
 
@@ -50,11 +51,10 @@ if (-not (Test-Path ".git")) { git init -b main | Out-Null }
 if (-not (git config user.name))  { git config user.name "Kilo Memory System" }
 if (-not (git config user.email)) { git config user.email "memory-system@users.noreply.github.com" }
 $repo = "kilo-memory-backup"
-if (-not (git remote)) {
-  gh repo view "$owner/$repo" *> $null
-  if ($LASTEXITCODE -ne 0) { gh repo create "$owner/$repo" --private --description "Private backup of my Kilo AI memory (Memory System)" }
-  git remote add origin "https://github.com/$owner/$repo.git"
-}
+gh repo view "$owner/$repo" *> $null
+if ($LASTEXITCODE -ne 0) { gh repo create "$owner/$repo" --private --description "Private backup of my Kilo AI memory (Memory System)" }
+$url = "https://github.com/$owner/$repo.git"
+if (-not (git remote)) { git remote add origin $url } else { git remote set-url origin $url }
 if (-not (Test-Path "README.md")) {
   @"
 # My AI memory (private backup)
@@ -62,7 +62,7 @@ if (-not (Test-Path "README.md")) {
 Automatic backup of the Memory System ``memory`` folder.
 
 - ``about-me.md`` - what the AI knows about me
-- ``projects/<name>/`` - memory, journal and hand-off notes per project
+- ``projects/<name>/`` - memory, tasks, decisions, lessons and journal per project
 
 ## Restore on a new PC
 Install the Memory System, then in its folder run:
@@ -80,7 +80,6 @@ if ($LASTEXITCODE -ne 0) {
   Write-Host "Done! Your memory is backed up (private): https://github.com/$owner/$repo" -ForegroundColor Green
 }
 Write-Host ""
-Write-Host "From now on every NEW project you open in Kilo gets its own private repository, with a README and docs."
-Write-Host "To back up an OLDER project too, create an empty file named .kilo-github inside its folder and reopen it in Kilo."
+Write-Host "From now on your memory folder is backed up automatically. Project folders are never uploaded."
 Write-Host "Restart Kilo once so it picks this up."
 Read-Host "Press Enter to close"

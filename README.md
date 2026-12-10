@@ -1,102 +1,66 @@
-# Memory System for Kilo (local AI that remembers)
+# Memory System for Kilo (one chat that runs everything)
 
-A zero-fuss add-on for **[Kilo](https://kilo.ai) Desktop** that gives any AI model, including models running
-on your own PC:
+A personal add-on for **[Kilo](https://kilo.ai) Desktop** with local AI models. You talk to **one chat, the
+Coordinator**. It remembers you and your projects, keeps a task list that survives everything, hands the
+real work to a small helper team, checks the results, and only comes back to you when it's done or truly
+needs you. You never copy anything between chats and never write a hand-off.
 
-- **Memory that never runs out.** Every chat starts already knowing about you, your project, and where you
-  left off. Long chats are squeezed safely and a hand-off note is saved automatically.
-- **A built-in helper team.** The main AI hands big jobs to a *researcher*, a *builder* and a *checker*, so
-  its own memory stays clear and big requests get finished and verified instead of half-done.
-- **A launcher for local Qwen 3.8 27B** (NInfer) with settings tuned for a 16 GB graphics card, and a
-  one-click connector for **any model loaded in Unsloth Studio** (Gemma, gpt-oss, ...).
+- **Remembers.** Every chat starts already knowing you, the project, the open tasks, past decisions and what
+  failed before. Switching models changes nothing: memory is plain files, not tied to a model.
+- **Coordinates.** The Coordinator can't edit files itself, so it always delegates: a *researcher*
+  investigates, a *builder* makes one change, a *checker* verifies it by actually running it.
+- **Doesn't loop.** Every helper has a step limit, helpers can't start helpers, and a task that fails three
+  times is blocked and brought to you as a clear question instead of being retried forever.
+- **Lean.** Only a short summary of memory is loaded into each chat; procedures load as skills only when
+  needed; old tool output is shortened (keeping the errors at the end) before the model runs out of room.
+- **Local.** Built for Qwen 4 35B in Unsloth on a 16 GB graphics card, with a smaller model in simple mode
+  as an alternative.
 
-Everything is plain text files you can read and edit in Notepad. No cloud, no accounts and no database needed (GitHub backup is optional).
+Everything is plain text you can read in Notepad. Built for one Windows PC (RTX 5070 Ti 16 GB, 32 GB RAM).
 
-> Made by a hobbyist, for hobbyists. It was built and tested on Windows 11 with an RTX 5070 Ti (16 GB),
-> Kilo Desktop (CLI 7.8), Qwen 3.8 27B in NInfer, and Gemma / gpt-oss in Unsloth Studio. Other setups
-> may need tweaks - see [Known limits](#known-limits).
+## Install
 
-## Install (about 2 minutes)
+1. Install **Kilo Desktop** and **Unsloth**, and download your models in Unsloth.
+2. Put this folder somewhere permanent (it lives at `F:\Projects\Memory System`).
+3. Double-click **`Install or Repair.bat`**. Your previous Kilo settings are saved in
+   `%USERPROFILE%\.config\kilo\backups\`.
 
-1. Install **Kilo Desktop** and open it once.
-2. Download this repository (green **Code** button -> **Download ZIP**), unzip it somewhere permanent,
-   for example `C:\Tools\Memory System` or `F:\Projects\Memory System`.
-3. Double-click **`Install or Repair.bat`**. It copies the settings into Kilo (your old Kilo settings are
-   kept as `kilo.jsonc.old`).
-4. Close Kilo completely and open it again.
+## Use it every day
 
-If you move the folder later, just run `Install or Repair.bat` again.
+1. Double-click **`Start AI.bat`**, press Enter for the main model (Qwen 4). It starts the model in Unsloth
+   with the right settings, connects Kilo and opens it. Keep that window open; close it to stop the model.
+2. In Kilo, open your project folder and talk to the **Coordinator**. That's it.
 
-## Use it
-
-Open a folder in Kilo (one folder per project) and talk to the AI. That's it. The memory and helpers are
-automatic.
-
-### Option A - Qwen 3.8 27B in NInfer (local, fastest)
-Needs NInfer with the `qwen3_8_27b.ninfer` model in its `models` folder.
-Double-click **`Start AI.bat`**. It finds NInfer (asks once if it can't), starts the fastest mode that fits
-your graphics card, opens Kilo and shows live speed in tokens per second. Keep the window open while you
-work; close it to free the graphics card.
-
-### Option B - any model in Unsloth Studio
-1. Open Unsloth Studio and load a model. (Close the *Start AI* window first; both won't fit on the card.)
-2. Double-click **`Use Unsloth Model.bat`**. The first time it asks for your Unsloth API key (it tells
-   you where to find it).
-3. Restart Kilo and pick the model marked **(Unsloth)** in the model menu.
-
-Not every model copes equally well with tools and helpers. Gemma worked well in testing; a small gpt-oss
-model was unreliable at editing files and using helpers.
-
-## What you'll notice
-
-| You do | It does |
+| You say | What happens |
 |---|---|
-| Start a new chat | It already knows you, the project and where you left off |
-| Paste a huge request | It saves your exact words, makes a to-do for **every** requirement and doesn't say "done" until each one is built and checked |
-| Chat gets long | Kilo squeezes it, a hand-off note is saved, work continues |
-| Say "remember that ..." | It's saved for every future chat |
-| Type `@researcher`, `@builder`, `@checker` | Calls that helper directly |
+| Something to build or fix | Your words are saved as a task list, helpers do and check each task, you get a short report |
+| "Check / review / audit ..." | The researcher looks and you get a report. Nothing is changed |
+| "resume" or "continue" | It carries on with the open tasks, even in a brand-new chat |
+| "remember ..." / "forget ..." | Saved to (or removed from) permanent memory |
+| "what's in your memory?" | Shows what is stored and how much room it takes |
 
-Your memory lives in the `memory` folder (created on first use; it stays on your PC unless you turn on the optional GitHub backup below):
+## Your files
 
-- `memory\about-me.md` - about you (edit this first!)
-- `memory\projects\<project>\memory.md` - goal, progress, decisions
-- `...\handoff.md`, `...\journal.md`, `...\current-request.md` - written automatically
+- `memory\about-me.md` - about you (the AI adds to it; you can edit it)
+- `memory\projects\<project>\memory.md` - goal, current status, next steps, facts
+- `...\tasks.md` - the task list with your request word for word
+- `...\decisions.md`, `...\lessons.md` - choices made and why; what failed and why
+- `...\reports\` - every helper report; `...\journal.md` - a line per reply (automatic)
+- `settings\models.json` - your models (add one by copying a block)
 
-## Optional: automatic private GitHub backup
+## Optional: private backup of your memory
 
-Double-click **`Set Up GitHub Backup.bat`** once. It installs Git and the GitHub tool if needed, signs you in
-(a browser page opens), and then, automatically:
+Double-click **`Set Up GitHub Backup.bat`** once. Your `memory` folder (and only that) is then backed up to one
+**private** GitHub repository, at most every few minutes. Project and game folders are never uploaded, and
+the backup pauses if a memory file looks like it contains a password or key. To switch it off, delete
+`settings\github-backup.json`.
 
-- backs up your whole `memory` folder to a **private** repository `kilo-memory-backup`;
-- gives every **new** project you open in Kilo its **own private repository**, with a `README.md`,
-  `docs/CHANGELOG.md` (what was done and when, written after each piece of work) and `docs/PROJECT-NOTES.md`
-  (goal, status, decisions, next steps). The AI also keeps the README up to date as features get finished;
-- uploads in bundles - at most one upload every few minutes, not one per edit.
+## If something's wrong
 
-Nothing is ever made public, and a standard `.gitignore` keeps `.env` files, keys and `node_modules` out.
-To back up an **older** project too, put an empty file named `.kilo-github` in its folder and reopen it in
-Kilo. Folders with more than 400 files, or that already have their own repository, are skipped on purpose.
-To restore on a new PC: `gh repo clone <you>/kilo-memory-backup memory` inside the Memory System folder.
-To switch it off, delete `settings\github-backup.json`.
+- *Kilo doesn't remember, or the Coordinator is missing:* run `Install or Repair.bat`, restart Kilo.
+- *Model won't start:* close the Unsloth app and any other "AI engine" window, then run `Start AI.bat` again.
+  If it runs out of memory, lower `context` for that model in `settings\models.json`.
+- *Something odd happened:* look at `system\plugin-log.txt`.
 
-## Known limits
-
-- **Windows only** (the launchers are PowerShell/batch files). The Kilo plugin itself is plain JavaScript.
-- The settings assume a **65,536-token context** and Qwen/NInfer on port 8080. Other models via Unsloth use
-  whatever context Unsloth reports.
-- The default model in `kilo.jsonc` is the local Qwen. If you only use Unsloth, pick the "(Unsloth)" model in
-  Kilo's menu.
-- NInfer's fast modes need a recent NVIDIA card; the launcher falls back automatically to lighter modes.
-- The helper-team behaviour depends on the model. Big models do it reliably; small ones may do the work
-  themselves instead of delegating.
-- Not affiliated with Kilo, NInfer, Unsloth or Qwen.
-
-## Troubleshooting
-
-- *Kilo doesn't remember / helpers missing:* run `Install or Repair.bat`, restart Kilo.
-- *"Start AI" can't start:* close programs using the graphics card (Unsloth Studio, games) and retry.
-- *Something odd happened:* look at `system\plugin-log.txt` (created when the plugin runs).
-
-**Full guide** (how it works, daily use, customising, adding helpers, troubleshooting): [`docs/GUIDE.md`](docs/GUIDE.md).
-Inner workings for maintainers: [`system/HOW IT WORKS.md`](system/HOW%20IT%20WORKS.md). Self-test: `node system/tests/test-plugin.mjs`. License: MIT.
+Full guide: [`docs/GUIDE.md`](docs/GUIDE.md). How it works inside: [`system/HOW IT WORKS.md`](system/HOW%20IT%20WORKS.md).
+Self-test: `node system/tests/test-plugin.mjs`. License: MIT.

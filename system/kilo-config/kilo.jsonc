@@ -5,42 +5,14 @@
   //  Kilo settings installed by the Memory System.
   //  Master copy: <Memory System folder>\system\kilo-config\kilo.jsonc
   //  To undo any accidental changes, double-click "Install or Repair.bat".
+  //
+  //  The model, the model server and which agent opens by default are NOT here:
+  //  "Start AI.bat" writes them into kilo.json (next to this file) from
+  //  settings\models.json, so switching models never needs this file changed.
   // =====================================================================
 
-  // The AI model Kilo uses by default (your local Qwen running in NInfer).
-  "model": "ninfer/qwen3.8-27b",
-  // Used for small background jobs like naming chats. Kept local too.
-  "small_model": "ninfer/qwen3.8-27b",
-  "default_agent": "code",
-
-  "provider": {
-    // NInfer - started by "Start AI.bat". Tuned on an RTX 5070 Ti (16 GB); the launcher falls back to lighter modes if needed.
-    "ninfer": {
-      "name": "NInfer (local)",
-      "npm": "@ai-sdk/openai-compatible",
-      "options": {
-        "baseURL": "http://127.0.0.1:8080/v1",
-        "apiKey": "local"
-      },
-      "models": {
-        "qwen3.8-27b": {
-          "name": "Qwen 3.8 27B (local)",
-          "tool_call": true,
-          "reasoning": true,
-          "temperature": true,
-          "attachment": true,
-          "modalities": { "input": ["text", "image"], "output": ["text"] },
-          // Must match the context size in system\start-ai.ps1 (65536).
-          "limit": { "context": 65536, "output": 12288 }
-        }
-      }
-    }
-    // Unsloth Studio models are added automatically by "Use Unsloth Model.bat"
-    // (it writes them into kilo.json next to this file).
-  },
-
   // When a chat gets long, Kilo squeezes the older part into a summary.
-  // The Memory System saves that summary as a hand-off note for the next chat.
+  // The Memory System saves it, and the task list keeps the work on track.
   "compaction": {
     "auto": true,
     "threshold_percent": 70,
@@ -51,10 +23,13 @@
   },
 
   // Keep long command outputs from flooding the AI's memory.
-  "tool_output": { "max_lines": 200, "max_bytes": 12000 },
+  "tool_output": { "max_lines": 250, "max_bytes": 16000 },
+
+  // Skills: step-by-step procedures the AI loads only when it needs them.
+  "skills": { "paths": ["F:/Projects/Memory System/system/skills"] },
 
   // Tools a local model does not need. Hiding them saves a lot of space
-  // in the AI's memory (about 5,000 tokens on every single request).
+  // in the AI's memory on every single request.
   "tools": {
     "cron_create": false,
     "cron_delete": false,
@@ -68,7 +43,6 @@
     "goal_report": false,
     "link_pr": false,
     "kilo_local_recall": false,
-    "skill": false,
     "background_process": false
   },
 
@@ -84,6 +58,7 @@
     "webfetch": "allow",
     "websearch": "allow",
     "task": "allow",
+    "skill": "allow",
     "external_directory": "allow",
     // Stops the AI if it repeats the exact same action over and over.
     "doom_loop": "deny",
@@ -104,39 +79,66 @@
     }
   },
 
-  // The helper team. The main agent hands jobs to these with its task tool.
-  // Their instructions live in <Memory System folder>\system\agents\.
   "agent": {
-    "code": {
-      // Safety net: the main agent must stop and report after this many steps in one reply.
-      "steps": 150
+    // ---- The one you talk to. It plans, delegates, tracks and reports. It cannot edit files
+    //      (so it can't start "just doing it" when things get hard, and it can't ignore "report only").
+    "coordinator": {
+      "mode": "primary",
+      "description": "Your main assistant: plans the work, hands it to helpers, checks it and reports back.",
+      "prompt": "{file:F:/Projects/Memory System/system/agents/coordinator.md}",
+      "steps": 60,
+      "color": "#8B5CF6",
+      "permission": {
+        "edit": "deny",
+        "notebook_edit": "deny",
+        "bash": { "*": "deny", "git status*": "allow", "git log*": "allow", "git diff*": "allow", "dir*": "allow", "ls*": "allow" },
+        "task": { "*": "deny", "researcher": "allow", "builder": "allow", "checker": "allow" }
+      }
     },
+    // ---- Simple mode: one agent that does everything itself. Used automatically for models
+    //      that are not good at delegating (set "mode": "simple" in settings\models.json).
+    "solo": {
+      "mode": "primary",
+      "description": "Simple mode: does the work itself, no helpers. Best for smaller models.",
+      "prompt": "{file:F:/Projects/Memory System/system/agents/solo.md}",
+      "steps": 60,
+      "color": "#64748B",
+      "permission": { "task": "deny" }
+    },
+
+    // ---- The helper team. Hidden from the @ menu: only the coordinator uses them.
+    //      Each has a step limit (stops runaway loops) and cannot start helpers of its own.
     "researcher": {
       "mode": "subagent",
-      "description": "Investigates and reports back, never changes files. Use for: finding things in a project, reading through many files, explaining how existing code works, investigating errors, checking documentation or the web.",
+      "hidden": true,
+      "description": "Investigates and reports back, never changes files. Use for: understanding a project, finding things, reading many files, explaining existing code, investigating errors, audits and reviews, checking documentation or the web.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/researcher.md}",
-      "steps": 40,
+      "steps": 30,
       "color": "#3B82F6",
-      "permission": { "edit": "deny", "task": "deny", "todowrite": "deny" }
+      "permission": { "edit": "deny", "notebook_edit": "deny", "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
     "builder": {
       "mode": "subagent",
-      "description": "Implements one clearly defined change (creates or edits specific files) and checks it works. Give it the goal, the files, decisions already made and what to report.",
+      "hidden": true,
+      "description": "Makes one clearly defined change (creates or edits specific files) and checks it runs. Give it the goal, the files, the decisions already made and what 'done' means.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/builder.md}",
-      "steps": 80,
+      "steps": 50,
       "color": "#10B981",
-      "permission": { "task": "deny" }
+      "permission": { "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
     "checker": {
       "mode": "subagent",
-      "description": "Tests and reviews finished work against the goal: runs the program or tests and reports PASS/FAIL with problems found. Never changes files.",
+      "hidden": true,
+      "description": "Independently verifies finished work against the user's words: runs the program or tests, reads the changes, reports PASS or FAIL with the evidence. Never changes files.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/checker.md}",
-      "steps": 40,
+      "steps": 30,
       "color": "#F59E0B",
-      "permission": { "edit": "deny", "task": "deny", "todowrite": "deny" }
+      "permission": { "edit": "deny", "notebook_edit": "deny", "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
-    // Built-in helpers: keep them from starting helpers of their own (prevents runaway loops).
-    "general": { "permission": { "task": "deny" } },
-    "explore": { "permission": { "task": "deny" } }
+
+    // Built-in agents: keep them from starting helpers of their own (prevents runaway loops).
+    "code": { "steps": 60, "permission": { "task": "deny" } },
+    "general": { "permission": { "task": "deny", "tasks": "deny", "memory": "deny" } },
+    "explore": { "permission": { "task": "deny", "tasks": "deny", "memory": "deny" } }
   }
 }

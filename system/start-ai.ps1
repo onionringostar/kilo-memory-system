@@ -1,198 +1,122 @@
 # =====================================================================================
-#  Start AI  -  starts your local Qwen 3.8 model (NInfer) with the best settings that
-#  fit on your graphics card, waits until it is ready, then opens Kilo Desktop.
-#  Run it by double-clicking "Start AI.bat". Keep the window open while you use the AI.
+#  Start AI - starts your AI model in Unsloth with the right settings, connects Kilo to it,
+#  then opens Kilo Desktop. Run it by double-clicking "Start AI.bat".
+#  Keep the window open while you use the AI (closing it stops the model).
+#
+#  Which models you have, and which one is the main one: settings\models.json
 # =====================================================================================
+param([string]$Model = "")
 $ErrorActionPreference = "Continue"
-$Host.UI.RawUI.WindowTitle = "AI engine (Qwen 3.8) - keep this window open"
+. (Join-Path $PSScriptRoot "models.ps1")
+$Host.UI.RawUI.WindowTitle = "AI engine - keep this window open"
+function Say($t, $c = "Gray") { Write-Host $t -ForegroundColor $c }
+function Stop-Here($msg) { Say ""; Say $msg "Red"; Read-Host "Press Enter to close"; exit 1 }
 
-$Root      = Split-Path -Parent $PSScriptRoot          # ...\Memory System
-New-Item -ItemType Directory -Force -Path (Join-Path $Root "settings") | Out-Null
-# Where NInfer is installed: found automatically; if not found it asks once and remembers.
-$NInferFile = Join-Path $Root "settings\ninfer-path.txt"
-function Find-NInfer {
-    $try = @()
-    if (Test-Path $NInferFile) { $try += (Get-Content $NInferFile -Raw).Trim() }
-    foreach ($d in (Get-PSDrive -PSProvider FileSystem).Root) {
-        $try += (Join-Path $d "Programs\NInfer"), (Join-Path $d "NInfer")
+try { $cfg = Get-ModelSettings } catch { Stop-Here $_.Exception.Message }
+$port = if ($cfg.server.port) { [int]$cfg.server.port } else { 8888 }
+$base = "http://127.0.0.1:$port"
+$keyFile = Join-Path $Root "settings\unsloth-api-key.txt"
+$logDir = Join-Path $Root "system\logs"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+# ---- 1. Pick the model
+$names = @($cfg.models.PSObject.Properties.Name)
+if (-not $Model) {
+    Say ""
+    Say "  Which AI model?" "Cyan"
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $m = $cfg.models.($names[$i])
+        $tag = if ($names[$i] -eq $cfg.primary) { "  <- main model (just press Enter)" } else { "" }
+        $mode = if ($m.mode -eq "simple") { "simple mode" } else { "coordinator + helpers" }
+        Say ("   {0}. {1}  [{2}]{3}" -f ($i + 1), $m.label, $mode, $tag)
     }
-    $try += (Join-Path $env:USERPROFILE "NInfer"), (Join-Path $env:LOCALAPPDATA "NInfer")
-    foreach ($p in $try) { if ($p -and (Test-Path (Join-Path $p "ninfer-serve.exe"))) { return $p } }
+    $pick = (Read-Host "Number").Trim()
+    if ($pick -match '^\d+$' -and [int]$pick -ge 1 -and [int]$pick -le $names.Count) { $Model = $names[[int]$pick - 1] }
+    else { $Model = $cfg.primary }
+}
+$m = $cfg.models.$Model
+if (-not $m) { Stop-Here "There is no model called '$Model' in settings\models.json." }
+Say ""
+Say "  Starting $($m.label) ..." "Cyan"
+
+function Get-Key { if (Test-Path $keyFile) { return ([IO.File]::ReadAllText($keyFile)).Trim() } return "" }
+function Api($path) {
+    $k = Get-Key
+    $h = @{}; if ($k -and $k -ne "not-set-yet") { $h.Authorization = "Bearer $k" }
+    return Invoke-RestMethod -Uri "$base$path" -Headers $h -TimeoutSec 5
+}
+function Loaded-Model {
+    try { $r = Api "/v1/models" } catch { return $null }
+    $all = @($r.data)
+    $l = @($all | Where-Object { $_.loaded -eq $true })
+    if ($l.Count -gt 0) { return $l[0] }
+    if ($all.Count -eq 1) { return $all[0] }
     return $null
 }
-$NInfer = Find-NInfer
-if (-not $NInfer) {
-    Write-Host ""
-    Write-Host "  Can't find NInfer on this PC." -ForegroundColor Yellow
-    Write-Host "  Paste the folder that contains ninfer-serve.exe (right-click pastes), then press Enter."
-    Write-Host "  (No NInfer? Use 'Use Unsloth Model.bat' instead - it works with Unsloth Studio.)"
-    $typed = (Read-Host "Folder").Trim().Trim('"')
-    if ($typed -and (Test-Path (Join-Path $typed "ninfer-serve.exe"))) {
-        $NInfer = $typed
-        [IO.File]::WriteAllText($NInferFile, $typed, (New-Object Text.UTF8Encoding $false))
-    }
-}
-if (-not $NInfer) { Write-Host "NInfer not found - nothing changed." -ForegroundColor Red; Read-Host "Press Enter to close"; exit 1 }
-$Server    = Join-Path $NInfer "ninfer-serve.exe"
-$Model     = Join-Path $NInfer "models\qwen3_8_27b.ninfer"
-$Port      = 8080
-$Context   = 65536                                     # must match "limit.context" in kilo.jsonc
-$ModeFile  = Join-Path $Root "settings\gpu-mode.txt"
-# Tell the memory plugin how big this model's window is (it keeps every request below it)
-[IO.File]::WriteAllText((Join-Path $Root "settings\model-context.txt"), "65536", (New-Object Text.UTF8Encoding $false))
-$LogDir    = Join-Path $Root "system\logs"
-New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $Root "settings") | Out-Null
-
-function Say($text, $color = "Gray") { Write-Host $text -ForegroundColor $color }
-function Test-Url($url) {
-    try { Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3 | Out-Null; return $true } catch { return $false }
-}
-function Test-Anything($url) {   # true if anything at all answers on that address
-    try { Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3 | Out-Null; return $true }
-    catch { return [bool]($_.Exception.Response) }
-}
+function Same-Model($id) { return $id -and ($id -eq $m.repo -or $id.EndsWith(($m.repo -split "/")[-1])) }
 function Open-Kilo {
     if (Get-Process | Where-Object { $_.ProcessName -like "*kilo*" -and $_.MainWindowHandle -ne 0 }) {
-        Say "Kilo is already open - you can start chatting." "Green"; return
+        Say "Kilo is already open. Close it and open it again so it picks up the model." "Yellow"; return
     }
-    $base = Join-Path $env:LOCALAPPDATA "KiloDesktop"
-    $exe = $null
-    if (Test-Path $base) {
-        $exe = Get-ChildItem $base -Filter *.exe -File -ErrorAction SilentlyContinue |
-               Where-Object { $_.Name -notmatch "^(Update|Squirrel|uninstall)" } | Select-Object -First 1
-        if (-not $exe) {
-            $exe = Get-ChildItem $base -Filter *.exe -File -Recurse -Depth 1 -ErrorAction SilentlyContinue |
-                   Where-Object { $_.Name -match "kilo" -and $_.Name -notmatch "^(Update|Squirrel|uninstall)" } |
-                   Select-Object -First 1
-        }
+    $exe = Join-Path $env:LOCALAPPDATA "KiloDesktop\kilo-desktop.exe"
+    if (-not (Test-Path $exe)) {
+        $f = Get-ChildItem (Join-Path $env:LOCALAPPDATA "KiloDesktop") -Filter "kilo-desktop.exe" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($f) { $exe = $f.FullName } else { $exe = $null }
     }
-    if ($exe) { Say "Opening Kilo..." "Green"; Start-Process $exe.FullName }
-    else { Say "Now open Kilo Desktop from the Start menu." "Green" }
+    if ($exe) { Say "Opening Kilo..." "Green"; Start-Process $exe } else { Say "Now open Kilo Desktop from the Start menu." "Green" }
 }
-
-Say ""
-Say "  ==============================================" "Cyan"
-Say "     Starting your local AI (Qwen 3.8 27B)" "Cyan"
-Say "  ==============================================" "Cyan"
-Say ""
-
-# Already running? Then just open Kilo.
-if (Test-Url "http://127.0.0.1:$Port/v1/models") {
-    Say "The AI engine is already running." "Green"
-    Open-Kilo
-    Say ""; Say "You can close this window." ; Start-Sleep 5; exit
-}
-if (-not (Test-Path $Server)) { Say "Can't find NInfer at $NInfer. Is it still installed there?" "Red"; Read-Host "Press Enter to close"; exit 1 }
-if (-not (Test-Path $Model))  { Say "Can't find the Qwen model file: $Model" "Red"; Say "This launcher is for Qwen 3.8 27B in NInfer. For other models use 'Use Unsloth Model.bat'." "Yellow"; Read-Host "Press Enter to close"; exit 1 }
-if (Test-Anything "http://127.0.0.1:8888") {
-    Say "Note: Unsloth Studio is running. If it has a model loaded it is using your graphics card" "Yellow"
-    Say "      memory, and Qwen may not fit. If startup fails, close Unsloth Studio and try again." "Yellow"
+function Connect-Kilo($loaded) {
+    $ctx = [int]$m.context
+    try {
+        $props = Api "/v1/props"
+        $n = 0
+        if ($props.default_generation_settings.n_ctx) { $n = [int]$props.default_generation_settings.n_ctx } elseif ($props.n_ctx) { $n = [int]$props.n_ctx }
+        if ($n -ge 8192) { $ctx = $n }
+    } catch {}
+    $agent = Write-KiloModels $cfg $Model $ctx $loaded.id
     Say ""
+    Say "  Ready: $($m.label)" "Green"
+    Say "  Memory size (context): $ctx tokens" "Green"
+    if ($agent -eq "coordinator") { Say "  Kilo opens with the Coordinator - just talk to it, it runs the helpers for you." "Green" }
+    else { Say "  Kilo opens in simple mode (one assistant, no helpers) - best for this smaller model." "Green" }
+    if ($ctx -lt 32768) { Say "  Warning: only $ctx tokens fit. Big jobs may struggle. Try a smaller 'context' in settings\models.json if it won't load bigger." "Yellow" }
 }
 
-# ---- settings shared by every mode (these are the ones tested on your PC) ----
-$common = @(
-    "--host", "127.0.0.1", "--port", "$Port", "--model-id", "qwen3.8-27b",
-    "--max-concurrency", "1", "--max-context", "$Context", "--kv-capacity", "$Context",
-    "--kv-dtype", "rk4v4", "--gdn-state-fp16", "--prefill-cublas", "--prefill-chunk", "2048",
-    "--max-pending-requests", "16", "--pending-timeout-ms", "600000",
-    "--max-private-continuations", "8", "--max-shared-prefixes", "8",
-    "--host-state-slots", "32", "--host-kv-mib", "8192", "--auto-prefix-grid",
-    # Stop the model getting stuck "thinking in circles" (the old looping problem):
-    "--reasoning-loop", "conclude", "--default-thinking-budget", "6144", "--default-reasoning-effort", "medium",
-    # Show speed (tokens per second) in this window, updated every 2 seconds:
-    "--log-stats-interval-ms", "2000"
-)
-# Fastest first; if it doesn't fit in graphics memory, the next one is tried automatically.
-$modes = [ordered]@{
-    "fast"     = @{ label = "Fast mode (DFlash2 speed-up + can read images)";
-                    args  = @("--spec", "dflash2", "--draft-tokens", "7", "--lm-head-draft",
-                              "--vision", "--vision-residency", "overlay") }
-    "balanced" = @{ label = "Balanced mode (MTP speed-up + can read images)";
-                    args  = @("--spec", "mtp", "--draft-tokens", "3", "--lm-head-draft",
-                              "--vision", "--vision-residency", "overlay") }
-    "standard" = @{ label = "Standard mode (can read images)";
-                    args  = @("--vision", "--vision-residency", "overlay") }
-    "basic"    = @{ label = "Basic mode (text only)"; args = @() }
+# ---- 2. Already running?
+$loaded = Loaded-Model
+if ($loaded -and (Same-Model $loaded.id)) {
+    Say "The model is already running." "Green"
+    Connect-Kilo $loaded; Open-Kilo
+    Say ""; Say "You can close this window (the model keeps running in the other one)."; Start-Sleep 8; exit
 }
-$names = @($modes.Keys)
-$start = 0
-$memoryShort = $false
-if (Test-Path $ModeFile) {
-    $saved = (Get-Content $ModeFile -Raw).Trim()
-    $i = [array]::IndexOf($names, $saved)
-    if ($i -ge 0) { $start = $i }
+if ($loaded) {
+    Stop-Here ("Another model is running in Unsloth right now ($($loaded.id)). Only one fits on the graphics card.`n" +
+               "Close the Unsloth app (or the other 'AI engine' window), then run Start AI again.")
 }
 
-$bestStart = $names[$start]
-for ($n = $start; $n -lt $names.Count; $n++) {
-    $mode = $names[$n]
-    $out = Join-Path $LogDir "ninfer-$mode.log"
-    $err = Join-Path $LogDir "ninfer-$mode-errors.log"
-    Say "Loading the model - $($modes[$mode].label)." "White"
-    Say "This usually takes 20-60 seconds..."
-    $argList = @($Model) + $common + $modes[$mode].args
-    $p = Start-Process -FilePath $Server -ArgumentList $argList -WorkingDirectory $NInfer `
-         -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    $ready = $false
-    $t0 = Get-Date
-    while (-not $p.HasExited -and ((Get-Date) - $t0).TotalMinutes -lt 10) {
-        Start-Sleep -Seconds 2
-        if (Test-Url "http://127.0.0.1:$Port/v1/models") { $ready = $true; break }
-    }
-    if ($ready) {
-        Set-Content -Path $ModeFile -Value $bestStart
-        Say ""
-        Say "  READY - the AI is running in $($modes[$mode].label)." "Green"
-        if ($memoryShort) { Say "  (This is the fastest mode that fits on your graphics card right now.)" }
-        Say ""
-        Open-Kilo
-        Say ""
-        Say "  Keep this window open while you use the AI. Close it to switch the AI off." "Yellow"
-        Say "  (Closing it frees your graphics card, e.g. before using Unsloth Studio.)" "Yellow"
-        Say "  Live speed (tokens per second) and requests show below:" "Cyan"
-        Say ""
-        # Show the engine's live log in this window (its speed report appears while the AI is working).
-        $pos = @{}
-        foreach ($f in @($out, $err)) { $pos[$f] = 0 }
-        while (-not $p.HasExited) {
-            foreach ($f in @($out, $err)) {
-                try {
-                    $fs = [System.IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')
-                    if ($pos[$f] -eq 0) { $pos[$f] = $fs.Length }   # skip the start-up lines already seen
-                    if ($fs.Length -gt $pos[$f]) {
-                        [void]$fs.Seek($pos[$f], 'Begin')
-                        $sr = New-Object System.IO.StreamReader($fs)
-                        $chunk = $sr.ReadToEnd()
-                        $pos[$f] = $fs.Length
-                        $chunk.TrimEnd() -split "`r?`n" | ForEach-Object { if ($_.Trim()) { Write-Host $_ } }
-                    }
-                    $fs.Close()
-                } catch {}
-            }
-            Start-Sleep -Milliseconds 700
-        }
-        Say ""
-        Say "The AI engine stopped. Details are in $LogDir" "Red"
-        Read-Host "Press Enter to close"
-        exit
-    }
-    if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
-    $text = ((Get-Content $out -Raw -ErrorAction SilentlyContinue) + (Get-Content $err -Raw -ErrorAction SilentlyContinue))
-    if ($text -match "runtime reservation requires|failed to pin|out of memory|cudaMalloc") {
-        Say "  That mode doesn't fit in your graphics card's memory right now." "Yellow"
-        $memoryShort = $true
-    } else {
-        Say "  That mode isn't supported here (details: $err)." "Yellow"
-        if ($n + 1 -lt $names.Count) { $bestStart = $names[$n + 1] }   # don't try it again next time
-    }
-    if ($n + 1 -lt $names.Count) { Say "  Trying a lighter mode..." "Yellow"; Say "" }
+# ---- 3. Start it
+$unsloth = Find-Unsloth $cfg
+if (-not $unsloth) { Stop-Here "Can't find Unsloth on this PC. Install Unsloth, or put the full path to unsloth.exe under server -> unsloth in settings\models.json." }
+$runArgs = @("run", "--model", $m.repo)
+if ($m.variant) { $runArgs += @("--gguf-variant", $m.variant) }
+$runArgs += @("--context-length", "$([int]$m.context)", "--port", "$port", "--disable-tools", "--api-only")
+if ($m.extra) { $runArgs += @($m.extra) }
+Say "  (first start can take a few minutes while the model loads)" "DarkGray"
+$proc = Start-Process -FilePath $unsloth -ArgumentList $runArgs -NoNewWindow -PassThru
+$deadline = (Get-Date).AddMinutes(10)
+$loaded = $null
+while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
+    Start-Sleep 3
+    $loaded = Loaded-Model
+    if ($loaded) { break }
 }
-
+if (-not $loaded) {
+    if ($proc.HasExited) { Stop-Here "Unsloth stopped while loading the model. Read the messages above. If it ran out of memory, lower 'context' for this model in settings\models.json (for example 32768) and try again." }
+    Stop-Here "The model did not start within 10 minutes. Read the messages above."
+}
+Connect-Kilo $loaded
+Open-Kilo
 Say ""
-Say "The AI could not start in any mode." "Red"
-Say "Most likely another program is using the graphics card (Unsloth Studio, a game, a video editor)." "Red"
-Say "Close those and double-click Start AI again. Details are in: $LogDir" "Red"
-Remove-Item $ModeFile -ErrorAction SilentlyContinue
-Read-Host "Press Enter to close"
+Say "  Keep this window open while you use the AI. Close it to stop the model and free the graphics card." "Cyan"
+Say ""
+$proc.WaitForExit()
