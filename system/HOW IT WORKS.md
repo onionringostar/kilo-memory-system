@@ -49,3 +49,8 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
   `...\Kilo Desktop\chats\session-*` = "general").
 - Compaction needs room: threshold 70 %, reserved 12000; starting earlier caused a "compaction exhausted" loop.
 - Qwen often stopped after announcing a step or right after a compaction; the nudge handles it.
+
+## Qwen 4 tuning on this PC (RTX 5070 Ti 16 GB, 32 GB RAM), measured 2026-12-10
+- `--parallel 2 --cache-ram 4096`: coordinator + one helper stay cached; repeating an 11k-token prompt takes 0.2-0.6 s instead of ~21 s.
+- `--moe-cache-mib 0`: the expert cache would be 60-90% faster (72-107 t/s) but drops free RAM to 0.5-2.7 GB with commit near the limit. Off = 38-59 t/s with ~4.8 GB RAM free. Revisit with more RAM.
+- Never start the model or Kilo as a child of the Claude app: an app update closes them.
