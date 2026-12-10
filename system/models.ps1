@@ -49,11 +49,34 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
     $active = $cfg.models.$activeName
     $activeId = if ($serverModelId) { $serverModelId } else { $active.repo }
     $agent = if ($active.mode -eq "simple") { "solo" } else { "coordinator" }
+    $rootFwd = $script:Root -replace '\\', '/'
+    # Kilo Desktop always starts new chats with its built-in "code" agent, so "code" is made to behave
+    # as the coordinator (team models) or as solo (simple models). The named agents stay available too.
+    if ($agent -eq "coordinator") {
+        $codeAgent = [ordered]@{
+            description = "Your main assistant: plans the work, hands it to helpers, checks it and reports back."
+            prompt = "{file:$rootFwd/system/agents/coordinator.md}"
+            steps = 60
+            permission = [ordered]@{
+                edit = "deny"; notebook_edit = "deny"
+                bash = [ordered]@{ "*" = "deny"; "git status*" = "allow"; "git log*" = "allow"; "git diff*" = "allow"; "dir*" = "allow"; "ls*" = "allow"; "Get-ChildItem*" = "allow"; "type *" = "allow"; "Get-Content*" = "allow" }
+                task = [ordered]@{ "*" = "deny"; researcher = "allow"; builder = "allow"; checker = "allow" }
+            }
+        }
+    } else {
+        $codeAgent = [ordered]@{
+            description = "Simple mode: does the work itself, no helpers."
+            prompt = "{file:$rootFwd/system/agents/solo.md}"
+            steps = 60
+            permission = [ordered]@{ task = "deny" }
+        }
+    }
     $config = [ordered]@{
         '$schema' = "https://app.kilo.ai/config.json"
         model = "unsloth/$activeId"
         small_model = "unsloth/$activeId"
         default_agent = $agent
+        agent = [ordered]@{ code = $codeAgent }
         provider = [ordered]@{
             unsloth = [ordered]@{
                 name = "Unsloth"; npm = "@ai-sdk/openai-compatible"

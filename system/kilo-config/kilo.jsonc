@@ -136,8 +136,10 @@
       "permission": { "edit": "deny", "notebook_edit": "deny", "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
 
-    // Built-in agents: keep them from starting helpers of their own (prevents runaway loops).
-    "code": { "steps": 60, "permission": { "task": "deny" } },
+    // Kilo Desktop opens every new chat with its built-in "code" agent and ignores default_agent.
+    // So "code" is made to BE the coordinator (or solo, for simple-mode models): the launcher writes
+    // that into kilo.json from settings\models.json. Nothing to choose in the agent menu.
+    // Built-in helpers: keep them from starting helpers of their own (prevents runaway loops).
     "general": { "permission": { "task": "deny", "tasks": "deny", "memory": "deny" } },
     "explore": { "permission": { "task": "deny", "tasks": "deny", "memory": "deny" } }
   }
