@@ -7,6 +7,8 @@ Every day:
   2. In Kilo, open your project folder and talk to the Coordinator.
      It remembers everything and runs its helpers for you.
 
+To add another model: double-click "Add Model.bat" (or tell the Coordinator "add the model owner/name").
+
 If Kilo stops remembering, or the Coordinator is missing:
   double-click "Install or Repair.bat", then close and reopen Kilo.
 

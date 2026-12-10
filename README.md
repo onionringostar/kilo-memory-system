@@ -39,6 +39,11 @@ Everything is plain text you can read in Notepad. Built for one Windows PC (RTX 
 | "remember ..." / "forget ..." | Saved to (or removed from) permanent memory |
 | "what's in your memory?" | Shows what is stored and how much room it takes |
 
+## Starting from cold, and adding models
+
+- **Cold start:** double-click `Start AI.bat` in File Explorer, press Enter for the main model, wait for "Ready", then talk to the Coordinator in Kilo (it opens by itself). Close the window to stop the model.
+- **Another model:** tell the Coordinator "add the model owner/name" (copy the name from Unsloth), or double-click `Add Model.bat` and paste the name. Next time `Start AI.bat` lists it. Only one model fits on the graphics card at a time.
+
 ## Your files
 
 - `memory\about-me.md` - about you (the AI adds to it; you can edit it)
