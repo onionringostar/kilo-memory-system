@@ -103,16 +103,18 @@ $runArgs += @("--context-length", "$([int]$m.context)", "--port", "$port", "--di
 if ($m.extra) { $runArgs += @($m.extra) }
 Say "  (first start can take a few minutes while the model loads)" "DarkGray"
 $proc = Start-Process -FilePath $unsloth -ArgumentList $runArgs -NoNewWindow -PassThru
-$deadline = (Get-Date).AddMinutes(10)
+$deadline = (Get-Date).AddMinutes(45)      # a first start may download many GB
 $loaded = $null
+$nextNote = (Get-Date).AddMinutes(2)
 while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
     Start-Sleep 3
     $loaded = Loaded-Model
     if ($loaded) { break }
+    if ((Get-Date) -ge $nextNote) { Say "  ...still loading (a first start downloads the model, which can take a while)" "DarkGray"; $nextNote = (Get-Date).AddMinutes(2) }
 }
 if (-not $loaded) {
     if ($proc.HasExited) { Stop-Here "Unsloth stopped while loading the model. Read the messages above. If it ran out of memory, lower 'context' for this model in settings\models.json (for example 32768) and try again." }
-    Stop-Here "The model did not start within 10 minutes. Read the messages above."
+    Stop-Here "The model did not start within 45 minutes. Read the messages above."
 }
 Connect-Kilo $loaded
 Open-Kilo
