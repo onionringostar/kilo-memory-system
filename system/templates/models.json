@@ -1,5 +1,5 @@
 {
-  "_help": "Your AI models. 'Start AI.bat' reads this file. To add a model: copy a block, give it a short name, and set 'repo' and 'variant' to what Unsloth shows. mode 'team' = coordinator with helpers (strong models), 'simple' = one assistant that does everything itself (smaller models). context = how many tokens the model holds at once (65536 is a good size on a 16 GB card).",
+  "_help": "Your AI models. 'Start AI.bat' reads this file. To add a model: copy a block, give it a short name, and set 'repo' and 'variant' to what Unsloth shows. mode 'team' = coordinator with helpers (strong models), 'simple' = one assistant that does everything itself (smaller models). context = how many tokens the model holds at once (65536 is a good size on a 16 GB card). 'extra' = additional settings passed to Unsloth when the model starts.",
   "primary": "qwen4",
   "server": {
     "port": 8888,
@@ -12,7 +12,13 @@
       "variant": "UD-Q4_K_M",
       "context": 65536,
       "mode": "team",
-      "vision": true
+      "vision": true,
+      "extra": [
+        "--parallel",
+        "2",
+        "--cache-ram",
+        "4096"
+      ]
     },
     "gemma4": {
       "label": "Gemma 4 12B (smaller, faster)",
