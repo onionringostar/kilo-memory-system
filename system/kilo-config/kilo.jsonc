@@ -43,7 +43,13 @@
     "goal_report": false,
     "link_pr": false,
     "kilo_local_recall": false,
-    "background_process": false
+    "background_process": false,
+    // Kilo Desktop adds ~34 extra tools (notebooks, terminal tabs, conda, ...) to every chat; hide the ones
+    // that can be hidden. "tasks" (ours) replaces the built-in to-do list.
+    "desktop_*": false,
+    "notebooks_*": false,
+    "notebooks_execute": false,
+    "todowrite": false
   },
 
   // Let the AI work without asking permission for ordinary things,
@@ -54,7 +60,6 @@
     "glob": "allow",
     "grep": "allow",
     "list": "allow",
-    "todowrite": "allow",
     "webfetch": "allow",
     "websearch": "allow",
     "task": "allow",

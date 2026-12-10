@@ -30,7 +30,7 @@ const SETTINGS = HOME + "/settings"
 const LOG = HOME + "/system/plugin-log.txt"
 
 // How much of each memory file goes into the AI's instructions (characters).
-const LIMIT = { about: 2500, project: 4000, handoff: 2500, journal: 1200, entries: 3, lines: 8, helperProject: 1500, request: 2500 }
+const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries: 2, lines: 6, helperProject: 1200, request: 2000 }
 
 // Who is who. The coordinator and solo agents talk to you; the rest are helpers.
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
