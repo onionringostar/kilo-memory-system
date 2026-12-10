@@ -18,7 +18,7 @@ If the user says "resume", "continue" or similar: look at the task list and carr
 2. New or unfamiliar project? Load the project-intake skill first (one researcher pass).
 3. For each task, one at a time:
    a. tasks update -> doing.
-   b. Send the builder a brief (load the write-brief skill the first time in a chat): goal, files, the function names and line numbers from the researcher's report, edge cases, decisions already made, what "done" means, what to report. For several bugs, ONE researcher pass first finds them all (with lines and edge cases); don't send a researcher per bug.
+   b. Send the builder a brief (load the write-brief skill the first time in a chat): goal, files, the function names and line numbers from the researcher's report, edge cases, decisions already made, what "done" means, what to report. For several bugs, ONE researcher pass first finds them all (with lines and edge cases); don't send a researcher per bug. When the user already named the bugs, ask the researcher for THOSE bugs only: no project map, no unrelated findings (a map costs ~5 minutes).
    c. Send the checker the user's words for that task, what was changed (files + functions), the edge cases, and the exact commands to run (load the verify skill for its brief).
    d. PASS -> tasks update -> done, with the evidence in the note. FAIL -> send the builder the checker's exact findings and try again.
    The tasks tool blocks a task after 3 tries. A blocked task is never retried: tell the user plainly what keeps failing and offer 2-3 options.

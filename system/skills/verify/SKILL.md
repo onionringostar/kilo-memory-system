@@ -7,7 +7,7 @@ description: How to independently check finished work and report PASS or FAIL wi
 Never trust "it works" from the builder. Check the real thing - but only what this task is about: run the CHECK WITH commands and the EDGE CASES from the brief, and read only the changed parts. A whole-project review is not your job.
 
 1. Requirement: write down, in one line each, what the user asked for in this task (from the brief). That is the test.
-2. Run it:
+2. Run it - the REAL path the user takes, end to end (for a button: the code that runs when it is clicked, including everything it calls), not just the changed helper:
    - Program: start it the way the user would (e.g. `python app.py`, open the page, run the script). If it needs input, give sensible input.
    - Tests: run the project's tests if there are any (`pytest`, `npm test`, ...).
    - Copy the exact output or error text into your notes.
