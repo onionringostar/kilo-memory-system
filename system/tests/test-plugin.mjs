@@ -43,8 +43,9 @@ if (k === "repo view") process.exit(fs.existsSync(BARE + "/" + a[2] + ".git") ? 
 if (k === "repo create") { fs.mkdirSync(BARE + "/" + a[2] + ".git", { recursive: true }); execFileSync("git", ["init", "-q", "--bare", "-b", "main", BARE + "/" + a[2] + ".git"]); process.exit(0) }
 console.error("unexpected: " + a.join(" ")); process.exit(1)
 `)
-if (process.platform === "win32") fs.writeFileSync(path.join(bin, "gh.cmd"), `@node "%~dp0fake-gh.mjs" %*\r\n`)
-else fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nexec node "$(dirname "$0")/fake-gh.mjs" "$@"\n`, { mode: 0o755 })
+// The plugin is pointed at the fake gh explicitly and never falls back to a real, signed-in gh.
+if (process.platform === "win32") { fs.writeFileSync(path.join(bin, "gh.cmd"), `@node "%~dp0fake-gh.mjs" %*\r\n`); process.env.MEMORY_GH_PATH = path.join(bin, "gh.cmd") }
+else { fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nexec node "$(dirname "$0")/fake-gh.mjs" "$@"\n`, { mode: 0o755 }); process.env.MEMORY_GH_PATH = path.join(bin, "gh") }
 process.env.PATH = bin + path.delimiter + process.env.PATH
 process.env.MEMORY_GITHUB_URL_BASE = "file://" + fwd(BARE) + "/"
 process.env.MEMORY_PUSH_DELAY_MS = "600"
@@ -183,5 +184,5 @@ await wait(3000)
 ok(/backup paused/.test(read(`${HOME}/system/plugin-log.txt`)), "nothing is uploaded when a memory file contains something that looks like a key")
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed")
-fs.rmSync(tmp, { recursive: true, force: true })
+try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {}   // Windows may still hold a file open
 process.exit(failed ? 1 : 0)

@@ -201,7 +201,9 @@ const MEMORY_REPO = "kilo-memory-backup"
 function run(cmd, args, cwd, timeout = 90000) {
   return new Promise((resolve) => {
     try {
-      execFile(cmd, args, { cwd, timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, so, se) =>
+      const shell = /\.(cmd|bat)$/i.test(cmd)          // .cmd/.bat files need a shell on Windows
+      const a = shell ? args.map((x) => (/[\s"&|<>^]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x)) : args
+      execFile(shell ? `"${cmd}"` : cmd, a, { cwd, timeout, windowsHide: true, shell, maxBuffer: 4 * 1024 * 1024 }, (err, so, se) =>
         resolve({ ok: !err, out: String(so || "").trim(), err: String(se || (err && err.message) || "").trim() }))
     } catch (e) { resolve({ ok: false, out: "", err: String(e) }) }
   })
@@ -218,6 +220,7 @@ async function ghReady() {
     git: ["git", "C:/Program Files/Git/cmd/git.exe", "C:/Program Files (x86)/Git/cmd/git.exe"],
     gh: ["gh", "C:/Program Files/GitHub CLI/gh.exe", local + "/Programs/GitHub CLI/gh.exe"],
   }
+  if (process.env.MEMORY_GH_PATH) where.gh = [process.env.MEMORY_GH_PATH]     // tests: never fall back to the real gh
   for (const k of ["git", "gh"]) {
     let found = ""
     for (const c of where[k]) { if ((await run(c, ["--version"])).ok) { found = c; break } }
