@@ -33,7 +33,11 @@ try {
         $info = Invoke-RestMethod -Uri "https://huggingface.co/api/models/$Repo" -TimeoutSec 15
         $found = @($info.siblings | ForEach-Object { $_.rfilename } | Where-Object { $_ -match '\.gguf$' -and $_ -notmatch 'mmproj' } |
             ForEach-Object { if ($_ -match '(UD-)?(IQ\d_\w+|Q\d_K_\w+|Q\d_K|Q\d_\d|BF16|F16)') { $matches[0] } } | Select-Object -Unique)
-    } catch { Say "  (Couldn't look the model up online - using the usual version.)" "DarkGray" }
+    } catch {
+        $code = 0; if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+        if ($code -eq 401 -or $code -eq 403 -or $code -eq 404) { throw "I can't find a model called '$Repo' on Hugging Face (check the spelling, or it may be private). Copy the name again from Unsloth." }
+        Say "  (Couldn't look the model up online - using the usual version.)" "DarkGray"
+    }
     $defVariant = "Q4_K_M"
     if ($found.Count -gt 0) {
         foreach ($pref in @("UD-Q4_K_M", "Q4_K_M", "UD-Q4_K_XL", "UD-IQ4_XS", "Q4_K_S", "Q5_K_M")) { if ($found -contains $pref) { $defVariant = $pref; break } }
