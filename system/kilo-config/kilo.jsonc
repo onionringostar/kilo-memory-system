@@ -118,7 +118,7 @@
       "hidden": true,
       "description": "Investigates and reports back, never changes files. Use for: understanding a project, finding things, reading many files, explaining existing code, investigating errors, audits and reviews, checking documentation or the web.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/researcher.md}",
-      "steps": 30,
+      "steps": 25,
       "color": "#3B82F6",
       "permission": { "edit": "deny", "notebook_edit": "deny", "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
@@ -127,7 +127,7 @@
       "hidden": true,
       "description": "Makes one clearly defined change (creates or edits specific files) and checks it runs. Give it the goal, the files, the decisions already made and what 'done' means.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/builder.md}",
-      "steps": 50,
+      "steps": 35,
       "color": "#10B981",
       "permission": { "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
@@ -136,7 +136,7 @@
       "hidden": true,
       "description": "Independently verifies finished work against the user's words: runs the program or tests, reads the changes, reports PASS or FAIL with the evidence. Never changes files.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/checker.md}",
-      "steps": 30,
+      "steps": 20,
       "color": "#F59E0B",
       "permission": { "edit": "deny", "notebook_edit": "deny", "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },

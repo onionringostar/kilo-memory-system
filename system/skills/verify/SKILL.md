@@ -4,7 +4,7 @@ description: How to independently check finished work and report PASS or FAIL wi
 ---
 # Verifying work
 
-Never trust "it works" from the builder. Check the real thing.
+Never trust "it works" from the builder. Check the real thing - but only what this task is about: run the CHECK WITH commands and the EDGE CASES from the brief, and read only the changed parts. A whole-project review is not your job.
 
 1. Requirement: write down, in one line each, what the user asked for in this task (from the brief). That is the test.
 2. Run it:

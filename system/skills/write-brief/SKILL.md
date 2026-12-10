@@ -11,10 +11,13 @@ TASK T<number>: <the task in the user's own words>
 GOAL: what must be true when you are finished.
 PROJECT FOLDER: <full path>
 FILES IN SCOPE: the files/folders to read or change (or "find them - start with ...").
+WHERE: function names and line numbers from the researcher's report, so the helper reads only those parts.
+EDGE CASES: example inputs that must work afterwards (from the researcher's report and the user's words).
 DO NOT TOUCH: files or areas that are out of bounds.
 ALREADY DECIDED: decisions and constraints that apply (from memory / earlier reports).
 LESSONS: anything that failed before (from memory) - don't repeat it.
 DONE MEANS: the concrete check, e.g. "running python app.py shows the new menu item and no errors".
+CHECK WITH: the exact command(s) or small test the checker should run for this task.
 REPORT: under 300 words - what you did, the files, how you checked it with the exact result, anything unfinished.
 ```
 

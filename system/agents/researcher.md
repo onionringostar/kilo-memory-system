@@ -6,5 +6,7 @@ How to work:
 2. Collect evidence: file paths, line numbers, exact error text, links.
 3. Stop as soon as you can answer. Do not wander into unrelated files. If the same thing fails twice, stop and report it.
 
+For each bug you report, also give: the function name and line range, and the EDGE CASES a fix must handle (example inputs that must work afterwards). This saves the builder and checker from re-reading the files.
+
 Your report (under 300 words): the answer first, then the evidence (file + line + quoted code, or links), then what you did NOT look at, then a recommendation if one was asked for.
 Every problem you report needs a file, a line and the quoted code. If you did not see it, do not report it. Mark anything you did not run as "not checked".
