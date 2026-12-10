@@ -471,6 +471,8 @@ const server = async (ctx) => {
     if (s.thoughtTooLong) return "long"
     const last = (s.lastText || "").trim()
     if (/[?？]\s*$/.test(last)) return ""                         // it asked the user something
+    // it offered to do something and is waiting for the user's yes
+    if (/\b(say the word|want me to|would you like|do you want|if you(?:'d)? like|if you want|shall i|should i|let me know|just say|tell me (?:if|when|which)|your call|up to you)\b/i.test(last.slice(-500))) return ""
     if (s.reportOnly) return ""                                   // you asked for a look/report only
     const open = (s.todos || []).some((t) => t.status === "pending" || t.status === "in_progress") ||
       (s.tasksTouched && openTasks(project).length > 0)
@@ -482,8 +484,9 @@ const server = async (ctx) => {
     if (afterCompaction && !s.nudgedCompaction) { s.nudgedCompaction = true; return "stopped right after compaction" }
     return ""
   }
-  const NUDGE_LONG = "Your thinking got too long and was cut off. Don't plan everything at once: do the next single step now. Hand big or file-heavy work to a helper. Keep your thinking short."
-  const NUDGE_GO = "Carry on: do the next open task now (don't announce it, just do it). Stop only when every task is done and checked, a task is blocked and needs my decision, or you truly need an answer from me."
+  const AUTO = "(Automatic reminder from the system, not a new request from me - do not save it as my request.) "
+const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't plan everything at once: do the next single step now. Hand big or file-heavy work to a helper. Keep your thinking short."
+  const NUDGE_GO = AUTO + "Carry on: do the next open task now (don't announce it, just do it). Stop only when every task is done and checked, a task is blocked and needs my decision, or you truly need an answer from me."
   async function nudge(id, why, kind) {
     const s = S(id)
     s.nudges = (s.nudges || 0) + 1
@@ -527,8 +530,9 @@ const server = async (ctx) => {
       s.todos = []; s.lastText = ""; s.thoughtTooLong = false; s.tasksTouched = false; s.waitingBg = 0
       if (text) {
         s.request = text
-        s.reportOnly = /^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text) &&
-          !/\b(fix|change|add|build|make|implement|update|remove|create|install|set ?up)\b/i.test(text)
+        const saysNoChanges = /\b(report only|only report|just report|just (look|check|review)|do not (change|fix|edit|touch|modify)|don'?t (change|fix|edit|touch|modify)|without (changing|fixing|editing)|no changes|read[- ]only)\b/i.test(text)
+        s.reportOnly = saysNoChanges || (/^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text) &&
+          !/\b(fix|change|add|build|make|implement|update|remove|create|install|set ?up)\b/i.test(text))
       }
       if (text && text.length >= 500 && !isHelperSession(s)) write(project.request, `Saved ${stamp()}\n\n${text}\n`)
     }),
