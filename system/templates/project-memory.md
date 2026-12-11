@@ -1,15 +1,14 @@
 # Project memory: {{NAME}}
 Folder: {{FOLDER}}
 Started: {{DATE}}
+(Kept up to date by the AI with its memory tool. You can edit it in Notepad too.)
 
 ## Goal
-(not set yet - the AI fills this in once you describe what you want)
+(not set yet)
 
 ## Current status
 (nothing done yet)
 
-## Decisions (and why)
-
 ## Next steps
 
-## Notes
+## Facts

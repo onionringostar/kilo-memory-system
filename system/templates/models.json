@@ -1,0 +1,36 @@
+{
+  "_help": "Your AI models. 'Start AI.bat' reads this file. To add a model: copy a block, give it a short name, and set 'repo' and 'variant' to what Unsloth shows. mode 'team' = coordinator with helpers (strong models), 'simple' = one assistant that does everything itself (smaller models). context = how many tokens the model holds at once (65536 is a good size on a 16 GB card). 'extra' = additional settings passed to Unsloth when the model starts.",
+  "primary": "qwen4",
+  "server": {
+    "port": 8888,
+    "unsloth": ""
+  },
+  "models": {
+    "qwen4": {
+      "label": "Qwen 4 35B (main model)",
+      "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "variant": "UD-Q4_K_M",
+      "context": 65536,
+      "mode": "team",
+      "vision": true,
+      "extra": [
+        "--parallel",
+        "2",
+        "--cache-ram",
+        "4096",
+        "--moe-cache-mib",
+        "0",
+        "--reasoning-budget",
+        "3072"
+      ]
+    },
+    "gemma4": {
+      "label": "Gemma 4 12B (smaller, faster)",
+      "repo": "HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced",
+      "variant": "Q4_K_M",
+      "context": 32768,
+      "mode": "simple",
+      "vision": true
+    }
+  }
+}
