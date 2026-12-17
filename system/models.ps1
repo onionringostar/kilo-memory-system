@@ -59,7 +59,7 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
             steps = 60
             permission = [ordered]@{
                 edit = "deny"; notebook_edit = "deny"
-                bash = [ordered]@{ "*" = "deny"; "git status*" = "allow"; "git log*" = "allow"; "git diff*" = "allow"; "dir*" = "allow"; "ls*" = "allow"; "Get-ChildItem*" = "allow"; "type *" = "allow"; "Get-Content*" = "allow"; "Sort-Object*" = "allow"; "Select-Object*" = "allow"; "Where-Object*" = "allow"; "Format-Table*" = "allow"; "Format-List*" = "allow"; "Measure-Object*" = "allow"; "findstr*" = "allow" }
+                bash = [ordered]@{ "*" = "deny"; "git status*" = "allow"; "git log*" = "allow"; "git diff*" = "allow"; "dir*" = "allow"; "ls*" = "allow"; "Get-ChildItem*" = "allow"; "type *" = "allow"; "Get-Content*" = "allow"; "Sort-Object*" = "allow"; "Select-Object*" = "allow"; "Where-Object*" = "allow"; "Format-Table*" = "allow"; "Format-List*" = "allow"; "Measure-Object*" = "allow"; "findstr*" = "allow"; "Select-String*" = "allow"; "Get-FileHash*" = "allow"; "Test-Path*" = "allow"; "git show*" = "allow"; "node --check*" = "allow"; "python -m py_compile*" = "allow"; "py -m py_compile*" = "allow" }
                 task = [ordered]@{ "*" = "deny"; researcher = "allow"; builder = "allow"; checker = "allow" }
             }
         }

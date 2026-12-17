@@ -53,6 +53,24 @@ delegating). You can also pick it from Kilo's agent menu at any time.
 - Long procedures (writing briefs, verifying, project intake, audits) are skills that load only when used.
 - Old tool output is shortened before the model runs out of room; the start and the end (where errors and
   test results usually are) are kept.
+- Long helper reports are shortened for the Coordinator (the full report is saved), and the summary Kilo
+  writes when a chat gets long is kept to about 250 words.
+- The same task can't be added twice (also not as "T3 Shops" next to "Shops").
+
+## Checking work without slowing your PC
+
+Checks go from cheap to expensive, and stop as soon as something is proven: a syntax check (seconds),
+then a tiny test script, then for web pages ONE run of the page checker. The page checker opens a hidden
+browser at low priority, lists errors, and always closes it again - only the one it started, never your own
+browser windows. Starting Edge or Chrome any other way is blocked. How something LOOKS is left to you: at
+the end the Coordinator tells you what to look at.
+
+You can run it yourself too:
+`node "F:\Projects\Memory System\system\tools\page-check.mjs" "C:\path\to\page.html"`
+
+Big builds (games, 3D scenes, websites) are made of small files, each under about 500 lines, with a short
+NOTES.md in the project folder. If you asked for one single file, a small build script joins the parts, so
+fixes only ever touch one small part.
 
 ## Models
 

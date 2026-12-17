@@ -12,6 +12,7 @@ through two plugin tools.
 | Model config | `%USERPROFILE%\.config\kilo\kilo.json` | Written by `system\models.ps1` from `settings\models.json`: Unsloth provider, models, active `model`, `default_agent` |
 | Agent prompts | `system\agents\*.md` | Referenced via `{file:}` in kilo.jsonc |
 | Skills | `system\skills\*\SKILL.md` | write-brief, verify, project-intake, audit (loaded on demand) |
+| Page checker | `system\tools\page-check.mjs` | Hidden-browser check of a web page, always closed afterwards (also the `page_check` tool) |
 | Launcher | `system\start-ai.ps1` | `unsloth run --model <repo> --gguf-variant <v> --context-length <n> --port 8888 --disable-tools --api-only`, waits for `/v1/models`, reads `/v1/props` n_ctx, writes kilo.json, opens Kilo |
 | Installer | `system\repair.ps1` | Dated backup of Kilo settings, copies config + plugin with the real folder path, writes kilo.json for the primary model |
 
@@ -34,6 +35,31 @@ through two plugin tools.
   saved to `handoff.md` and memory reloaded.
 - GitHub backup: memory folder only, one private repo `kilo-memory-backup`, debounced 3 minutes, secret scan
   before every upload, creates the repo if it was deleted. Project folders are never touched.
+
+## Speed rules (added 2026-12-17 after the "Gear City" test: ~50 hours for one 3D page)
+- `system/tools/page-check.mjs` + plugin tool `page_check`: hidden Edge/Chrome, own temp profile, below-normal
+  priority (inherited from node), 800x450, software WebGL unless `--gpu`, hard time limit, kills its own
+  process tree by PID (`taskkill /PID /T /F`) and deletes the profile. Prints load/errors/console/failed
+  downloads/eval results.
+- `tool.execute.before` refuses (throws) commands that start a browser directly (`--headless`,
+  `--remote-debugging-port`, `msedge.exe <url>`, `start msedge`, node scripts that contain `msedge`), or that
+  kill browsers by name (`Stop-Process -Name msedge` also closed the user's own windows).
+- `experimental.session.compacting` sets `output.prompt` to `system/rules/compaction.md` (<=250 words).
+  Kilo's own format ("Objective / Important Details / Work State / Next Move / Relevant Files") was shown in
+  the chat after every compaction and ran to 10-20k characters.
+- Helper results over 4,000 characters reach the coordinator as start + end + the saved report's path.
+- tasks: "T3 Shops" == "Shops" (number/punctuation/case ignored); `start` with the same request = no-op.
+- Coordinator may run read-only checks itself (`node --check`, `py_compile`, `Select-String`, `Get-FileHash`,
+  `Test-Path`, `git show`): the allow-list is in kilo.jsonc AND in models.ps1 (agent.code) - keep both in sync.
+- Builder steps 35 -> 40. Prompts: one builder diagnoses AND fixes; fix as soon as the cause is known;
+  report at ~step 30; edit tool, never whole-file rewrites; files under ~500 lines; one-file deliverables
+  are built from src\ parts with a build script; NOTES.md per project; looks are judged by the user,
+  never by screenshot hunting; briefs and reports under 250 words.
+- What went wrong in the test (for reference): one 160 KB HTML file that every helper had to grep around;
+  builders spending all 35 steps on diagnosis and probes; diagnosis and fix split across helpers; a
+  hand-made CDP harness relaunching software-rendered Edge (90% CPU, starving the model, ~78 s boots,
+  left running, one tool call hung for hours); briefs of 700-1,400 words; long compaction summaries;
+  T9-T16 duplicating T1-T8.
 
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,

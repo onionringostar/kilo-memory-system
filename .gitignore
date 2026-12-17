@@ -4,3 +4,4 @@ settings/
 system/logs/
 system/plugin-log.txt
 *.old
+backups/
