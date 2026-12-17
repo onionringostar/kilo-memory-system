@@ -42,6 +42,11 @@ const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch"
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
 const NO_EDIT_RE = /NO EDIT TOOL|no (edit|write|edit\/write) tools? (existed|available|was available)|without (an |the )?edit tool/i
+// Words in a helper's report that mean "something is not really right" (found 2026-12-17: a builder wrote
+// "the discs interpenetrate - by design", the checker repeated "documented as by-design", and the
+// coordinator marked it done). Excuses turn a checker PASS into "not checked"; the rest are warnings.
+const EXCUSE_RE = /\bby[ -]design\b|\bdocumented as\b|\b(?:is|are|was) intended\b|\bintentional(?:ly)?\b|\bacceptable (?:overlap|gap|limitation|approximation)/i
+const WARN_RE = /\bby[ -]design\b|\bdocumented as\b|\bintentional(?:ly)?\b|\bnot (?:yet )?(?:checked|verified|tested|run)\b|\bskipped\b|\bexcluded\b|\bapproximat(?:e|ed|ion)\b|\bfake\b|\bplaceholder\b|\bstub(?:bed)?\b|\bworkaround\b|\bsimplified\b|\bno longer (?:touch|reach|mesh|connect)\w*|\bmaximum steps\b|\bran out of steps\b|\bassum(?:e|ed|ption)\b|\buncertain\b|\bcould not\b|\bdid not (?:check|run|test|verify)\b/gi
 const TASK_RESULT_MAX = 4000   // characters of a helper's report the coordinator sees (the full report is saved)
 
 // ------------------------------------------------------------------ small helpers
@@ -639,6 +644,8 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               `\n...[the middle of this report was left out to keep the chat small - the full report is saved in ${win(file)}; read it only if you need it]...\n` +
               out.slice(-700)
           }
+          const warn = (agent === "builder" || agent === "checker") ? reportWarnings(agent, out) : ""
+          if (warn && output && typeof output.output === "string") { output.output += warn; log(`warning words in a ${agent} report`) }
         }
       }
       if (!EDIT_TOOLS.has(input.tool)) return
@@ -725,13 +732,36 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     }),
   }
 
+  // ---- warning words in a helper's report: quoted back to the coordinator so a small model can't skim past them
+  function reportWarnings(agent, report) {
+    const text = String(report || "")
+    const found = []
+    for (const m of text.matchAll(WARN_RE)) {
+      const at = m.index || 0
+      const line = text.slice(Math.max(0, text.lastIndexOf("\n", at) + 1), (text.indexOf("\n", at) + 1 || text.length + 1) - 1).trim()
+      const q = oneLine(line, 180)
+      if (/^[#*\s-]*[\w /]{0,30}:?\**$/.test(q)) continue          // just a heading such as "Unfinished / uncertain:"
+      if (q && !found.includes(q)) found.push(q)
+      if (found.length >= 5) break
+    }
+    if (!found.length) return ""
+    const excuse = agent === "checker" && /\bPASS\b/.test(text) && EXCUSE_RE.test(text)
+    return "\n\n[Memory System - warning words in this report. Read each one against the user's words:\n" +
+      found.map((q) => "  - \"" + q + "\"").join("\n") + "\n" +
+      (excuse
+        ? "This checker PASS excuses a problem (\"by design\" / \"intended\"), so it does NOT count as a PASS. The user's words decide what is right, " +
+          "not the builder's notes. Send a builder to fix it (with these lines as PROBLEMS TO FIX) or, if it truly is what the user asked for, send the checker again and say why.]"
+        : "Each one is either a real gap (send the builder back, or add a task) or harmless (say why in one line). Never accept \"by design\" for something the user's words rule out.]")
+  }
+
   // ---- which helper last touched the task that is in progress (for the "checked before done" rule)
   function noteHelperOnTask(agent, report) {
     if (agent !== "builder" && agent !== "checker") return
     const t = loadTasks(project)
     const doing = t.items.filter((i) => i.status === "doing")
     if (!doing.length) return
-    const verdict = (String(report || "").match(/\b(PASS|FAIL)\b/) || [])[1] || ""
+    let verdict = (String(report || "").match(/\b(PASS|FAIL)\b/) || [])[1] || ""
+    if (agent === "checker" && verdict === "PASS" && EXCUSE_RE.test(String(report || ""))) verdict = "EXCUSED"
     for (const item of doing) {
       if (agent === "builder") { item.built = (item.built || 0) + 1; item.checked = false }
       else item.checked = verdict === "PASS"
@@ -872,13 +902,16 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       page_check: tool({
         description: "Open a web page (an .html file or a URL) in a hidden browser and report: did it load, uncaught errors, console errors, " +
           "failed downloads, and the results of your JavaScript checks. The browser is always closed afterwards. This is the ONLY way to run a " +
-          "browser. Use it at most once per fix, after the syntax check passes. It cannot tell how the page looks: that is for the user to judge.",
+          "browser. Use it at most once per fix, after the syntax check passes. For a 3D scene set overlaps: true - it measures which objects really " +
+          "pass through each other (needs window.__scene = scene in the page). It cannot judge taste: that is for the user.",
         args: {
           target: z.string().describe("full path of the .html file, or a URL"),
           wait: z.number().optional().describe("seconds to let the page run after loading (default 10)"),
           until: z.string().optional().describe("instead of wait: JavaScript that becomes true when the page is ready, e.g. window.ready === true"),
           checks: z.array(z.string()).optional().describe("JavaScript expressions to evaluate at the end, e.g. document.querySelectorAll('.card').length"),
           screenshot: z.string().optional().describe("path for a .png - only if someone will really look at it"),
+          overlaps: z.boolean().optional().describe("3D scenes: list solid objects that pass THROUGH each other (checked 3 times, 1 s apart, so moving parts count). The page must set window.__scene = scene"),
+          ignore: z.string().optional().describe("with overlaps: comma-separated mesh names to leave out, e.g. ground,water"),
         },
         async execute(args) {
           let target = String(args.target || "").trim()
@@ -889,9 +922,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           else if (args.wait !== undefined) a.push("--wait", String(Math.max(0, Math.min(60, Number(args.wait) || 0))))
           for (const e of args.checks || []) a.push("--eval", String(e))
           if (args.screenshot) a.push("--shot", path.resolve(dir, String(args.screenshot)))
+          if (args.overlaps) { a.push("--overlaps", "--timeout", "150"); if (args.ignore) a.push("--ignore", String(args.ignore)) }
           log(`page_check ${win(target)}`)
-          let r = await run("node", a, dir, 150000)
-          if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, 150000)
+          const limit = args.overlaps ? 200000 : 150000
+          let r = await run("node", a, dir, limit)
+          if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, limit)
           return r.out || ("The page check could not run: " + oneLine(r.err, 500))
         },
       }),
