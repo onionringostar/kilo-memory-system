@@ -29,6 +29,7 @@ try {
 
     # Look up which versions (quantizations) the model really has, so the default is one that exists
     $found = @()
+    $info = $null
     try {
         $info = Invoke-RestMethod -Uri "https://huggingface.co/api/models/$Repo" -TimeoutSec 15
         $found = @($info.siblings | ForEach-Object { $_.rfilename } | Where-Object { $_ -match '\.gguf$' -and $_ -notmatch 'mmproj' } |
@@ -46,20 +47,46 @@ try {
     }
     if (-not $Variant) { $Variant = Ask "Which version (quantization)? Press Enter for the usual one" $defVariant }
     elseif ($found.Count -gt 0 -and $found -notcontains $Variant) { throw "That model has no version called '$Variant'. Available: $($found -join ', ')" }
+    # What the model page says about it: chat template (tool support? thinking?), picture support, max context
+    $template = ""; $maxCtx = 0
+    if ($info -and $info.gguf) { $template = [string]$info.gguf.chat_template; if ($info.gguf.context_length) { $maxCtx = [int]$info.gguf.context_length } }
+    $hasVision = [bool]($info -and @($info.siblings | Where-Object { $_.rfilename -match 'mmproj' }).Count -gt 0)
+    $thinks = $true
+    if ($template) {
+        $thinks = $template -match '(?i)think|reasoning'
+        if ($template -notmatch '(?i)tool') {
+            Say ""
+            Say "  WARNING: this model's chat template has no tool support." "Yellow"
+            Say "  Kilo works by calling tools (reading and changing files), so this model will probably stall or fail." "Yellow"
+            Say "  Models from 'unsloth/...' usually work; home-made or 'uncensored' versions often don't." "Yellow"
+            if ((Ask "Add it anyway? (y/n)" "n") -notmatch '^(?i:y)') { throw "Not added (no tool support)." }
+        }
+    }
+    if ($Repo -notmatch '^(?i:unsloth/)') { Say "  Tip: if a version from 'unsloth/' exists for this model, it usually works better with Kilo." "DarkGray" }
     $big = $Repo -match '(?i)(2[0-9]|3[0-9]|4[0-9]|[5-9][0-9])b'
     if (-not $Mode) { $Mode = Ask "Mode: 'team' (Coordinator + helpers, for strong models) or 'simple' (one assistant, for smaller models)" ($(if ($big) { "team" } else { "simple" })) }
     if ($Mode -notin @("team", "simple")) { throw "Mode must be team or simple." }
     if ($Context -le 0) { $Context = [int](Ask "Memory size in tokens (smaller = safer on the graphics card)" ($(if ($Mode -eq "team") { "65536" } else { "32768" }))) }
+    if ($maxCtx -ge 8192 -and $Context -gt $maxCtx) { Say "  (This model holds at most $maxCtx tokens - using that.)" "DarkGray"; $Context = $maxCtx }
     if (-not $Label) { $Label = Ask "Name shown in menus" (($Repo -split "/")[-1]) }
 
-    $entry = [pscustomobject]@{ label = $Label; repo = $Repo; variant = $Variant; context = $Context; mode = $Mode; vision = $false }
+    # Speed settings that every model needs (Qwen 4 was tuned with these on this PC):
+    #   --parallel 2 + --cache-ram: the Coordinator and one helper both stay cached (no 20-second re-reads)
+    #   --moe-cache-mib 0: for "A3B"-style models, keeps the expert cache from filling your RAM
+    $extra = @()
+    if ($Mode -eq "team") { $extra += @("--parallel", "2", "--cache-ram", "4096") } else { $extra += @("--cache-ram", "2048") }
+    if ($Repo -match '(?i)-A\d+(\.\d+)?B') { $extra += @("--moe-cache-mib", "0") }
+    $entry = [ordered]@{ label = $Label; repo = $Repo; variant = $Variant; context = $Context; mode = $Mode; vision = $hasVision; thinking = $thinks; extra = $extra }
+    if ($thinks) { $entry.thinking_budget = 2048 }
+    $entry = [pscustomobject]$entry
     $cfg.models | Add-Member -NotePropertyName $short -NotePropertyValue $entry
     $file = Join-Path $Root "settings\models.json"
     Copy-Item $file "$file.before-add-$short" -Force
     [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $cfg -Depth 10), $Utf8)
 
     Say ""
-    Say "  Added '$Label' ($Mode mode, $Context tokens)." "Green"
+    Say "  Added '$Label' ($Mode mode, $Context tokens$(if ($hasVision) { ', can read pictures' }))." "Green"
+    Say "  When it starts, Start AI checks that it can use Kilo's tools and warns you if not." "Green"
     Say "  Next time you run 'Start AI.bat' it will be in the list." "Green"
     Say "  Unsloth downloads the model the first time it starts (this can take a while)." "Green"
     Say "  Tip: if it won't load, lower the memory size for it in settings\models.json." "DarkGray"

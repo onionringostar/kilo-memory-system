@@ -15,5 +15,6 @@ DONE MEANS: the command prints "Added ..." and settings\models.json is still val
 REPORT: the block you added. Do not change anything else.
 ```
 
+If the script says the model has no tool support, tell the user plainly that Kilo will not work well with it and suggest the unsloth/ version of the same model if there is one.
 Then tell the user, in plain words: the model is added; to use it, close Kilo AND the AI window, double-click Start AI.bat again and pick its number (the first start downloads the model, which can take a while; it reopens Kilo by itself). Only one model fits on the graphics card at a time. If they want it as the main model, change `"primary"` in settings\models.json to its short name (ask the builder to do that too).
 If the user has no exact model name, ask them to copy it from Unsloth (the "owner/name" shown on the model).

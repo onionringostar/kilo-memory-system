@@ -1,5 +1,5 @@
 {
-  "_help": "Your AI models. 'Start AI.bat' reads this file. To add a model: copy a block, give it a short name, and set 'repo' and 'variant' to what Unsloth shows. mode 'team' = coordinator with helpers (strong models), 'simple' = one assistant that does everything itself (smaller models). context = how many tokens the model holds at once (65536 is a good size on a 16 GB card). 'extra' = additional settings passed to Unsloth when the model starts.",
+  "_help": "Your AI models. 'Start AI.bat' reads this file. To add a model: copy a block, give it a short name, and set 'repo' and 'variant' to what Unsloth shows. mode 'team' = coordinator with helpers (strong models), 'simple' = one assistant that does everything itself (smaller models). context = how many tokens the model holds at once (65536 is a good size on a 16 GB card). 'extra' = additional settings passed to Unsloth when the model starts. 'thinking_budget' = the most tokens the model may think before it must answer (stops overthinking). 'engine': 'ninfer' = runs in NInfer instead of Unsloth (folder = where NInfer is).",
   "primary": "qwen4",
   "server": {
     "port": 8888,
@@ -19,10 +19,9 @@
         "--cache-ram",
         "4096",
         "--moe-cache-mib",
-        "0",
-        "--reasoning-budget",
-        "3072"
-      ]
+        "0"
+      ],
+      "thinking_budget": 2048
     },
     "gemma4": {
       "label": "Gemma 4 12B (smaller, faster)",
@@ -30,7 +29,23 @@
       "variant": "Q4_K_M",
       "context": 32768,
       "mode": "simple",
-      "vision": true
+      "vision": true,
+      "extra": [
+        "--cache-ram",
+        "2048"
+      ]
+    },
+    "qwen38": {
+      "label": "Qwen 3.8 27B (NInfer, fast)",
+      "engine": "ninfer",
+      "folder": "F:\\Programs\\NInfer",
+      "file": "models\\qwen3_8_27b.ninfer",
+      "model_id": "qwen3.8-27b",
+      "port": 8080,
+      "context": 65536,
+      "mode": "team",
+      "vision": true,
+      "thinking_budget": 3072
     }
   }
 }

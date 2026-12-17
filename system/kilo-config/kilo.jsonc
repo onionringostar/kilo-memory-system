@@ -87,6 +87,8 @@
   "agent": {
     // ---- The one you talk to. It plans, delegates, tracks and reports. It cannot edit files
     //      (so it can't start "just doing it" when things get hard, and it can't ignore "report only").
+    //      It may run quick read-only checks itself (syntax checks, searching, file hashes) and the
+    //      page_check tool, so it doesn't need a whole helper just to run "node --check".
     "coordinator": {
       "mode": "primary",
       "description": "Your main assistant: plans the work, hands it to helpers, checks it and reports back.",
@@ -96,7 +98,7 @@
       "permission": {
         "edit": "deny",
         "notebook_edit": "deny",
-        "bash": { "*": "deny", "git status*": "allow", "git log*": "allow", "git diff*": "allow", "dir*": "allow", "ls*": "allow", "Get-ChildItem*": "allow", "type *": "allow", "Get-Content*": "allow", "Sort-Object*": "allow", "Select-Object*": "allow", "Where-Object*": "allow", "Format-Table*": "allow", "Format-List*": "allow", "Measure-Object*": "allow", "findstr*": "allow" },
+        "bash": { "*": "deny", "git status*": "allow", "git log*": "allow", "git diff*": "allow", "dir*": "allow", "ls*": "allow", "Get-ChildItem*": "allow", "type *": "allow", "Get-Content*": "allow", "Sort-Object*": "allow", "Select-Object*": "allow", "Where-Object*": "allow", "Format-Table*": "allow", "Format-List*": "allow", "Measure-Object*": "allow", "findstr*": "allow", "Select-String*": "allow", "Get-FileHash*": "allow", "Test-Path*": "allow", "git show*": "allow", "node --check*": "allow", "python -m py_compile*": "allow", "py -m py_compile*": "allow" },
         "task": { "*": "deny", "researcher": "allow", "builder": "allow", "checker": "allow" }
       }
     },
@@ -127,7 +129,7 @@
       "hidden": true,
       "description": "Makes one clearly defined change (creates or edits specific files) and checks it runs. Give it the goal, the files, the decisions already made and what 'done' means.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/builder.md}",
-      "steps": 35,
+      "steps": 40,
       "color": "#10B981",
       "permission": { "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
