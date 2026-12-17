@@ -1,0 +1,19 @@
+=====================================================================
+  MEMORY SYSTEM  -  your local AI that remembers
+=====================================================================
+
+FIRST TIME
+  1. Double-click  "Install or Repair.bat"  (then close Kilo and open it again)
+  2. Optional: "Set Up GitHub Backup.bat" keeps a private online backup.
+
+EVERY DAY
+  1. Double-click "Start AI.bat"  (local Qwen)
+     or load a model in Unsloth Studio and double-click "Use Unsloth Model.bat"
+  2. In Kilo, open the folder of the project you want to work on and say what you want.
+
+The AI already knows you, the project and where you left off.
+Say "remember that ..." to save something for good.
+Asking for a check or review gives you an answer only; say "fix it" to get changes.
+
+FULL GUIDE:  docs\GUIDE.md   (how it works, models, helpers, customising, troubleshooting)
+Your memories are plain text files in the "memory" folder - open them in Notepad any time.
