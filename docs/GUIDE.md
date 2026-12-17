@@ -78,6 +78,20 @@ fixes only ever touch one small part.
 (how many tokens it holds at once) and `mode` (`team` or `simple`). `primary` is the one Start AI uses when
 you just press Enter. To add a model, copy a block, give it a new short name, and fill in the fields.
 
+**Qwen 3.8 27B in NInfer** is in the list too (`"engine": "ninfer"`, `folder` = where NInfer is). Start AI
+starts it on port 8080 in the fastest mode that fits on the graphics card (DFlash2, then MTP, then plain) and
+remembers which one worked. On this PC it decoded at about 85-100 tokens per second.
+
+**Overthinking:** `thinking_budget` is the most tokens a model may think before it has to answer (Qwen 4:
+2048, Qwen 3.8: 3072). NInfer also stops thinking that goes round in circles (`--reasoning-loop conclude`).
+Choosing "max" thinking in Kilo doesn't raise these caps.
+
+**Adding models:** `Add Model.bat` (or ask the Coordinator) looks the model up on Hugging Face, warns you if
+its chat template can't call tools (Kilo can't work without them - home-made and "uncensored" versions often
+can't), turns on picture support only if the model has it, keeps the context within what the model holds,
+and adds the speed settings Qwen 4 was tuned with. Every time a model starts, Start AI runs a quick tool test
+and warns you if it fails.
+
 Qwen 4 35B is a "mixture of experts" model: big in total but only about 3B active at a time, so it runs well
 even though part of it sits in normal RAM. 65,536 tokens of context is the starting point on this PC; if it
 won't load, try 49152 or 32768.

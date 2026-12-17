@@ -36,6 +36,19 @@ through two plugin tools.
 - GitHub backup: memory folder only, one private repo `kilo-memory-backup`, debounced 3 minutes, secret scan
   before every upload, creates the repo if it was deleted. Project folders are never touched.
 
+## Engines and models (2026-12-17)
+- models.json entries have `engine` = unsloth (default) or ninfer. NInfer: `folder`, `file`, `model_id`, `port`
+  (8080), started by `Start-NInfer` in start-ai.ps1 with a mode ladder fast (dflash2) -> balanced (mtp) ->
+  standard, remembered in settings\gpu-mode.txt. On the 16 GB card "fast" doesn't fit; "balanced" does.
+- models.ps1 writes one Kilo provider per engine (`unsloth/...`, `ninfer/...`).
+- `thinking_budget`: Unsloth -> `--reasoning-budget N`; NInfer -> `--default-thinking-budget N` plus
+  `--reasoning-loop conclude`, `--thinking-budget-message`, `--default-reasoning-effort medium`.
+- After a model loads, Start AI sends one tool-call request (thinking off) and warns if no tool call comes
+  back; picture support and context are taken from the server's /v1/props when it reports them.
+- add-model.ps1 reads the Hugging Face model page: chat template (tool support -> warn/refuse, thinking),
+  mmproj (vision), context_length (cap), and writes default extras (team: --parallel 2 --cache-ram 4096;
+  simple: --cache-ram 2048; "-A3B" MoE: --moe-cache-mib 0) and thinking_budget 2048.
+
 ## Speed rules (added 2026-12-17 after the "Gear City" test: ~50 hours for one 3D page)
 - `system/tools/page-check.mjs` + plugin tool `page_check`: hidden Edge/Chrome, own temp profile, below-normal
   priority (inherited from node), 800x450, software WebGL unless `--gpu`, hard time limit, kills its own
