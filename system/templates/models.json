@@ -1,5 +1,5 @@
 {
-  "_help": "Your AI models. 'Start AI.bat' reads this file. To add a model: copy a block, give it a short name, and set 'repo' and 'variant' to what Unsloth shows. mode 'team' = coordinator with helpers (strong models), 'simple' = one assistant that does everything itself (smaller models). context = how many tokens the model holds at once (65536 is a good size on a 16 GB card). 'extra' = additional settings passed to Unsloth when the model starts. 'thinking_budget' = the most tokens the model may think before it must answer (stops overthinking). 'engine': 'ninfer' = runs in NInfer instead of Unsloth (folder = where NInfer is).",
+  "_help": "Your AI models. 'Start AI.bat' reads this file. To add a model: copy a block, give it a short name, and set 'repo' and 'variant' to what Unsloth shows. mode 'team' = coordinator with helpers (strong models), 'simple' = one assistant that does everything itself (smaller models). context = how many tokens the model holds at once (65536 is a good size on a 16 GB card). 'extra' = additional settings passed to Unsloth when the model starts. 'thinking_budget' = the most tokens the model may think before it must answer (stops overthinking). 'engine': 'ninfer' = runs in NInfer instead of Unsloth (folder = where NInfer is). 'sampling' = the model maker's recommended settings (temperature, top_p, top_k, min_p), sent with every request.",
   "primary": "qwen4",
   "server": {
     "port": 8888,
@@ -21,7 +21,13 @@
         "--moe-cache-mib",
         "0"
       ],
-      "thinking_budget": 2048
+      "thinking_budget": 4096,
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      }
     },
     "gemma4": {
       "label": "Gemma 4 12B (smaller, faster)",
@@ -33,7 +39,13 @@
       "extra": [
         "--cache-ram",
         "2048"
-      ]
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "min_p": 0
+      }
     },
     "qwen38": {
       "label": "Qwen 3.8 27B (NInfer, fast)",
@@ -45,7 +57,13 @@
       "context": 65536,
       "mode": "team",
       "vision": true,
-      "thinking_budget": 3072
+      "thinking_budget": 4096,
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      }
     }
   }
 }

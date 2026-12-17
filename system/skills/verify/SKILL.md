@@ -11,7 +11,7 @@ Never trust "it works" from the builder. Check the real thing - but only what th
    a. Syntax: `node --check file.js`, `python -m py_compile file.py` (for a script inside an .html file: copy it out to a .mjs file first).
    b. The real code path: run the CHECK WITH commands, the project's tests (`pytest`, `npm test`), or a tiny script that calls the function the user's action runs (for a button: what runs when it is clicked, including everything it calls).
    c. A web page: ONE page_check run. Give it `until` (a JavaScript condition that is true when the page is ready) or a short `wait`, and `checks` - JavaScript that proves the requirement, e.g. `scene.children.length`, `document.querySelectorAll('.card').length`, `typeof updateCars`. It lists errors and always closes its browser. Never start Edge or Chrome any other way.
-   d. Looks (pretty, realistic, lighting, layout, "feels right"): "needs the user's eyes". That is not a FAIL. Don't take screenshots to judge it.
+   d. A page, game or 3D scene: add `screenshot: "check.png"` to that same page_check run, then read the image and look at it. Plainly broken = FAIL (blank or black, floating objects, parts passing through each other, a requested thing missing or tiny). Taste (pretty, realistic, lighting, "feels right") = "needs the user's eyes", not a FAIL.
    Copy the exact output or error text into your notes.
 3. Changes: if the folder is a git repository, run `git status` and `git diff`. Otherwise read the files named in the brief. Check:
    - only the expected files changed,
@@ -27,4 +27,4 @@ Problems (most important first): <file - what is wrong>
 ```
 FAIL if any requirement is missing or wrong, or the program errors. Do not fix anything yourself.
 
-When briefing the checker as coordinator: give the user's words for the task, the project folder, which files the builder says it changed, how to run it, and the CHECK WITH commands. Ask only for what code can prove; leave looks to the user.
+When briefing the checker as coordinator: give the user's words for the task, its ACCEPTANCE CHECKS, the project folder, which files the builder says it changed, how to run it, and the CHECK WITH commands. "Loads with no errors" is never enough on its own: every acceptance check needs its own proof. For a page or scene ask for the screenshot look as well.

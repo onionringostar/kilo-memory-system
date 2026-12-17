@@ -93,8 +93,7 @@ ok(/T1 is now done/.test(r) && /1 task\(s\) still open/.test(r), "done with evid
 for (let i = 0; i < 3; i++) { await T({ action: "update", id: 2, status: "doing" }); await T({ action: "update", id: 2, status: "todo", note: "checker FAIL" }) }
 r = await T({ action: "update", id: 2, status: "doing" })
 ok(/BLOCKED/.test(r) && /blocked/.test(read(`${P}/tasks.json`)), "a task is blocked after 3 failed tries (no endless loops)")
-text = await sysFor("s1")
-ok(/T2 dark mode/.test(text), "the memory block is refreshed after the task list changes")
+ok(await sysFor("s1") === text, "the memory block stays the same within a chat (keeps the model server's cache valid)")
 r = await T({ action: "add", items: ["T2 Dark mode.", "a print button"] })
 ok(/Added T3\./.test(r) && /Already on the list.*T2/.test(r), "a task that is already open is not added again, even written as 'T2 Dark mode.'")
 r = await T({ action: "start", request: "Make a recipe app with search and dark mode", items: ["recipe search", "dark mode"] })
@@ -136,6 +135,21 @@ await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_
 const newest = fs.readdirSync(`${P}/reports`).filter((f) => /builder/.test(f)).pop()
 ok(lo.output.length < 4200 && /THE END/.test(lo.output) && /full report is saved/.test(lo.output), "a long helper report is shortened for the coordinator (start + end kept)")
 ok(read(`${P}/reports/${newest}`).includes(long), "...and saved in full")
+
+console.log("Checked before done")
+await T({ action: "update", id: 3, status: "doing" })
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "print button" } }, { output: "Added the print button." })
+r = await T({ action: "update", id: 3, status: "done", note: "page_check 0 errors" })
+ok(/not marked done/.test(r), "in a bigger job, a builder's work can't be marked done before a checker has run")
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check T3" } }, { output: "FAIL\nRan: ... the button does nothing" })
+r = await T({ action: "update", id: 3, status: "done", note: "tried" })
+ok(/not marked done/.test(r), "...nor after a checker FAIL")
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check T3" } }, { output: "PASS\nRan: clicked print -> dialog opened" })
+r = await T({ action: "update", id: 3, status: "done", note: "checker PASS" })
+ok(/T3 is now done/.test(r), "...but it can after a checker PASS")
+const ne = { output: "Notes: No edit/write tools existed in this environment, so files were written via PowerShell here-strings." }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "x" } }, ne)
+ok(/setup fault/.test(ne.output) && /Install or Repair/.test(ne.output), "a builder without an edit tool is flagged as a setup fault for the coordinator")
 
 console.log("Browsers only through page_check")
 const before = (command) => h["tool.execute.before"]({ tool: "bash", sessionID: "kid", callID: "c" }, { args: { command } }).then(() => "", (e) => String(e.message))

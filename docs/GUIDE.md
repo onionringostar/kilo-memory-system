@@ -82,9 +82,14 @@ you just press Enter. To add a model, copy a block, give it a new short name, an
 starts it on port 8080 in the fastest mode that fits on the graphics card (DFlash2, then MTP, then plain) and
 remembers which one worked. On this PC it decoded at about 85-100 tokens per second.
 
-**Overthinking:** `thinking_budget` is the most tokens a model may think before it has to answer (Qwen 4:
-2048, Qwen 3.8: 3072). NInfer also stops thinking that goes round in circles (`--reasoning-loop conclude`).
-Choosing "max" thinking in Kilo doesn't raise these caps.
+**Thinking:** `thinking_budget` is the most tokens a model may think before it has to answer (Qwen 4 and
+Qwen 3.8: 4096). 2048 cut the model off mid-thought on about a quarter of the builder's steps, so it was
+raised. NInfer also stops thinking that goes round in circles (`--reasoning-loop conclude`). Choosing "max"
+thinking in Kilo doesn't raise these caps.
+
+**Sampling:** `sampling` holds the model maker's recommended settings (temperature, top_p, top_k, min_p).
+Kilo sends none of its own for local models, so without them the model server's generic defaults were used.
+Add Model fills them in from the model's `generation_config.json` when it can.
 
 **Adding models:** `Add Model.bat` (or ask the Coordinator) looks the model up on Hugging Face, warns you if
 its chat template can't call tools (Kilo can't work without them - home-made and "uncensored" versions often
