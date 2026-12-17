@@ -1,0 +1,5 @@
+This folder is sheetcalc, a small spreadsheet engine in Node.js (no packages to install). README.md explains how it is used and TODO.md lists 3 bugs and 2 new features reported by its users. Please do all 5 items in TODO.md.
+
+- Keep everything README.md describes working the same way (the Sheet methods and the command line).
+- For every item, add tests in the test folder that would have caught the problem. "npm test" must pass when you finish.
+- When you are finished, write RESULT.md in this folder with one line per item, exactly like "1: DONE" or "3: NOT DONE - <why>", for items 1 to 5. Only write DONE for an item you checked by running the code.
