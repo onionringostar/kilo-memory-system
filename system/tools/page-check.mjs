@@ -10,10 +10,6 @@
 //    --shot <file.png> save a screenshot (only when someone will really look at it)
 //    --size <WxH>      window size (default 800x450 - small = less work for the computer)
 //    --timeout <s>     hard limit for the whole run (default 90). The browser is closed at the end, always.
-//    --overlaps        3D scenes: list solid objects that pass THROUGH each other (checked 3 times,
-//                      about 1 s apart, so moving parts are caught). The page must expose its scene
-//                      as window.__scene (window.scene also works).
-//    --ignore <names>  with --overlaps: comma-separated mesh names to leave out (e.g. ground,water)
 //    --gpu             use the graphics card instead of software drawing (off by default: the
 //                      AI model needs the graphics card's memory)
 //
@@ -24,10 +20,10 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawn, execFileSync } from "node:child_process"
-import { pathToFileURL, fileURLToPath } from "node:url"
+import { pathToFileURL } from "node:url"
 
 const args = process.argv.slice(2)
-const opt = { wait: 10, until: "", evals: [], shot: "", size: "800x450", timeout: 90, gpu: false, target: "", overlaps: false, ignore: "" }
+const opt = { wait: 10, until: "", evals: [], shot: "", size: "800x450", timeout: 90, gpu: false, target: "" }
 for (let i = 0; i < args.length; i++) {
   const a = args[i]
   const next = () => args[++i]
@@ -38,13 +34,11 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--size") opt.size = next()
   else if (a === "--timeout") opt.timeout = Number(next())
   else if (a === "--gpu") opt.gpu = true
-  else if (a === "--overlaps") opt.overlaps = true
-  else if (a === "--ignore") opt.ignore = next()
   else if (a === "--help" || a === "-h") { usage(); process.exit(0) }
   else if (!opt.target) opt.target = a
 }
 function usage() {
-  console.log('Usage: node page-check.mjs <file or URL> [--wait 10] [--until "js"] [--eval "js"] [--shot out.png] [--size 800x450] [--timeout 90] [--overlaps] [--ignore a,b] [--gpu]')
+  console.log('Usage: node page-check.mjs <file or URL> [--wait 10] [--until "js"] [--eval "js"] [--shot out.png] [--size 800x450] [--timeout 90] [--gpu]')
 }
 if (!opt.target) { usage(); process.exit(2) }
 if (!(opt.wait >= 0)) opt.wait = 10
@@ -113,7 +107,7 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) { try { process.o
 // ------------------------------------------------------------------ report
 const started = Date.now()
 const secs = () => ((Date.now() - started) / 1000).toFixed(1)
-const report = { loaded: "", until: "", exceptions: [], consoleErrors: [], failed: [], evals: [], shot: "", overlaps: "" }
+const report = { loaded: "", until: "", exceptions: [], consoleErrors: [], failed: [], evals: [], shot: "" }
 function short(s, n = 300) { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "..." : s }
 function finish(problem) {
   const out = [`PAGE CHECK: ${url}`]
@@ -124,7 +118,6 @@ function finish(problem) {
   out.push(`console errors: ${report.consoleErrors.length}`, ...report.consoleErrors.slice(0, 8).map((x) => "  - " + x))
   if (report.failed.length) out.push(`failed downloads: ${report.failed.length}`, ...report.failed.slice(0, 6).map((x) => "  - " + x))
   for (const e of report.evals) out.push(`eval ${e}`)
-  if (report.overlaps) out.push(report.overlaps)
   if (report.shot) out.push(`screenshot: ${report.shot}`)
   closeBrowser()
   out.push(`browser: closed (ran ${secs()} s)`)
@@ -195,11 +188,10 @@ async function main() {
   while (!loaded && Date.now() < loadLimit) await sleep(100)
   report.loaded = loaded ? `yes, after ${secs()} s` : "NO (the page did not finish loading)"
 
-  const evaluate = async (expr, ms = 10000, raw = false) => {
-    const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true, timeout: ms })
+  const evaluate = async (expr) => {
+    const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true, timeout: 10000 })
     if (r.exceptionDetails) return "ERROR: " + short((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text, 200)
     const v = r.result ? (r.result.value !== undefined ? r.result.value : r.result.description) : undefined
-    if (raw && typeof v === "string") return v.slice(0, 4000)
     return v === undefined ? "undefined" : short(typeof v === "string" ? v : JSON.stringify(v), 500)
   }
   if (opt.until) {
@@ -211,7 +203,6 @@ async function main() {
     }
   } else await sleep(opt.wait * 1000)
   for (const e of opt.evals) report.evals.push(`${short(e, 80)} => ${await evaluate(e)}`)
-  if (opt.overlaps) report.overlaps = await checkOverlaps(evaluate)
   if (opt.shot) {
     const r = await send("Page.captureScreenshot", { format: "png" })
     const f = path.resolve(opt.shot)
@@ -223,29 +214,4 @@ async function main() {
   finish(report.exceptions.length || !loaded ? "the page has errors (listed below)"
     : opt.until && !report.until ? "the --until condition never became true" : "")
 }
-// ------------------------------------------------------------------ 3D: parts passing through each other
-async function checkOverlaps(evaluate) {
-  const probeFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "overlap-probe.mjs")
-  let src = ""
-  try { src = fs.readFileSync(probeFile, "utf8").replace(/^export /gm, "") } catch { return "overlap check: could not read " + probeFile }
-  const ignore = JSON.stringify(opt.ignore ? opt.ignore.split(",").map((x) => x.trim()).filter(Boolean) : [])
-  const expr = `(async () => {
-    ${src}
-    let root = window.__scene || window.scene
-    if (!root) for (const k of Object.keys(window)) { try { const v = window[k]; if (v && v.isScene) { root = v; break } } catch {} }
-    if (!root) return "overlap check: NOT RUN - the page does not expose its scene. Add  window.__scene = scene  to the page's code."
-    const merged = new Map(); let meshes = 0, skipped = []
-    for (let i = 0; i < 3; i++) {
-      if (i) await new Promise((r) => setTimeout(r, 1000))
-      const r = findOverlaps(root, { ignore: ${ignore} })
-      if (r.error) return "overlap check: " + r.error
-      meshes = r.meshes; skipped = r.skipped
-      for (const p of r.pairs) { const k = p.a + "|" + p.b; if (!merged.has(k) || merged.get(k).hits < p.hits) merged.set(k, p) }
-    }
-    const pairs = [...merged.values()].sort((a, b) => b.hits - a.hits)
-    return describeOverlaps({ meshes, pairs, skipped }) + (pairs.length ? "\\n  (each pair above cuts through the other at some moment: a real 3D problem unless it is truly meant to be one solid piece)" : "")
-  })()`
-  return await evaluate(expr, 60000, true)
-}
-
 main().catch((e) => finish(String(e && e.message || e)))

@@ -42,9 +42,9 @@ const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch"
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
 const NO_EDIT_RE = /NO EDIT TOOL|no (edit|write|edit\/write) tools? (existed|available|was available)|without (an |the )?edit tool/i
-// Words in a helper's report that mean "something is not really right" (found 2026-12-17: a builder wrote
-// "the discs interpenetrate - by design", the checker repeated "documented as by-design", and the
-// coordinator marked it done). Excuses turn a checker PASS into "not checked"; the rest are warnings.
+// Words in a helper's report that mean "something is not really right" (found 2026-12-17: a builder called
+// a visible fault "by design", the checker repeated "documented as by-design", and the coordinator marked
+// it done). Excuses turn a checker PASS into "not checked"; the rest are warnings.
 const EXCUSE_RE = /\bby[ -]design\b|\bdocumented as\b|\b(?:is|are|was) intended\b|\bintentional(?:ly)?\b|\bacceptable (?:overlap|gap|limitation|approximation)/i
 const WARN_RE = /\bby[ -]design\b|\bdocumented as\b|\bintentional(?:ly)?\b|\bnot (?:yet )?(?:checked|verified|tested|run)\b|\bskipped\b|\bexcluded\b|\bapproximat(?:e|ed|ion)\b|\bfake\b|\bplaceholder\b|\bstub(?:bed)?\b|\bworkaround\b|\bsimplified\b|\bno longer (?:touch|reach|mesh|connect)\w*|\bmaximum steps\b|\bran out of steps\b|\bassum(?:e|ed|ption)\b|\buncertain\b|\bcould not\b|\bdid not (?:check|run|test|verify)\b/gi
 const TASK_RESULT_MAX = 4000   // characters of a helper's report the coordinator sees (the full report is saved)
@@ -902,16 +902,13 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       page_check: tool({
         description: "Open a web page (an .html file or a URL) in a hidden browser and report: did it load, uncaught errors, console errors, " +
           "failed downloads, and the results of your JavaScript checks. The browser is always closed afterwards. This is the ONLY way to run a " +
-          "browser. Use it at most once per fix, after the syntax check passes. For a 3D scene set overlaps: true - it measures which objects really " +
-          "pass through each other (needs window.__scene = scene in the page). It cannot judge taste: that is for the user.",
+          "browser. Use it at most once per fix, after the syntax check passes. It cannot tell how the page looks: that is for the user to judge.",
         args: {
           target: z.string().describe("full path of the .html file, or a URL"),
           wait: z.number().optional().describe("seconds to let the page run after loading (default 10)"),
           until: z.string().optional().describe("instead of wait: JavaScript that becomes true when the page is ready, e.g. window.ready === true"),
           checks: z.array(z.string()).optional().describe("JavaScript expressions to evaluate at the end, e.g. document.querySelectorAll('.card').length"),
           screenshot: z.string().optional().describe("path for a .png - only if someone will really look at it"),
-          overlaps: z.boolean().optional().describe("3D scenes: list solid objects that pass THROUGH each other (checked 3 times, 1 s apart, so moving parts count). The page must set window.__scene = scene"),
-          ignore: z.string().optional().describe("with overlaps: comma-separated mesh names to leave out, e.g. ground,water"),
         },
         async execute(args) {
           let target = String(args.target || "").trim()
@@ -922,11 +919,9 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           else if (args.wait !== undefined) a.push("--wait", String(Math.max(0, Math.min(60, Number(args.wait) || 0))))
           for (const e of args.checks || []) a.push("--eval", String(e))
           if (args.screenshot) a.push("--shot", path.resolve(dir, String(args.screenshot)))
-          if (args.overlaps) { a.push("--overlaps", "--timeout", "150"); if (args.ignore) a.push("--ignore", String(args.ignore)) }
           log(`page_check ${win(target)}`)
-          const limit = args.overlaps ? 200000 : 150000
-          let r = await run("node", a, dir, limit)
-          if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, limit)
+          let r = await run("node", a, dir, 150000)
+          if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, 150000)
           return r.out || ("The page check could not run: " + oneLine(r.err, 500))
         },
       }),

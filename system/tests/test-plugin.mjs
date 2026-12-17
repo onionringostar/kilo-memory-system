@@ -147,18 +147,18 @@ ok(/not marked done/.test(r), "...nor after a checker FAIL")
 await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check T3" } }, { output: "PASS\nRan: clicked print -> dialog opened" })
 r = await T({ action: "update", id: 3, status: "done", note: "checker PASS" })
 ok(/T3 is now done/.test(r), "...but it can after a checker PASS")
-await T({ action: "add", items: ["Gears pass motion up to the next layer"] })
-const t4 = JSON.parse(read(`${P}/tasks.json`)).items.find((i) => /next layer/.test(i.text || i.title || ""))
+await T({ action: "add", items: ["Export the list to a file"] })
+const t4 = JSON.parse(read(`${P}/tasks.json`)).items.find((i) => /Export the list/.test(i.text || i.title || ""))
 await T({ action: "update", id: t4.id, status: "doing" })
-const bo = { output: "Built the bevel ring h1.\nUnfinished / uncertain:\n- h1 is coaxial with f1, so the discs interpenetrate at the mesh point - noted in NOTES.md as by design." }
-await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "bevel" } }, bo)
-ok(/warning words/.test(bo.output) && /interpenetrate/.test(bo.output) && !/Unfinished \/ uncertain:"/.test(bo.output), "warning words in a builder report are quoted back to the coordinator (headings left out)")
-const co = { output: "PASS\nScreenshot: crown ring crossing the big gear (documented as by-design in NOTES.md)." }
+const bo = { output: "Built the export button.\nUnfinished / uncertain:\n- empty lists export a broken file - noted in NOTES.md as by design." }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "export" } }, bo)
+ok(/warning words/.test(bo.output) && /empty lists export/.test(bo.output) && !/Unfinished \/ uncertain:"/.test(bo.output), "warning words in a builder report are quoted back to the coordinator (headings left out)")
+const co = { output: "PASS\nExported a sample list; empty list gives a broken file (documented as by-design in NOTES.md)." }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check" } }, co)
 ok(/does NOT count as a PASS/.test(co.output), "a checker PASS that excuses a problem as 'by design' is called out")
 r = await T({ action: "update", id: t4.id, status: "done", note: "checker PASS" })
 ok(/not marked done/.test(r), "...and does not let the task be marked done")
-const clean = { output: "PASS\nRan: node test.mjs -> ALL PASSED; overlap check: 0 pairs" }
+const clean = { output: "PASS\nRan: node test.mjs -> ALL PASSED; export opened in a text editor, 3 rows" }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check" } }, clean)
 ok(!/warning words/.test(clean.output), "a clean report gets no warning")
 const ne = { output: "Notes: No edit/write tools existed in this environment, so files were written via PowerShell here-strings." }

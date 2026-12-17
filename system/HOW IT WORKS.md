@@ -11,9 +11,8 @@ through two plugin tools.
 | Kilo config | `%USERPROFILE%\.config\kilo\kilo.jsonc` (master: `system\kilo-config\kilo.jsonc`) | Agents (coordinator, solo, researcher, builder, checker), permissions, step limits, compaction, skills path, trimmed tool list |
 | Model config | `%USERPROFILE%\.config\kilo\kilo.json` | Written by `system\models.ps1` from `settings\models.json`: Unsloth provider, models, active `model`, `default_agent` |
 | Agent prompts | `system\agents\*.md` | Referenced via `{file:}` in kilo.jsonc |
-| Skills | `system\skills\*\SKILL.md` | write-brief, verify, project-intake, audit, 3d-scenes (loaded on demand) |
+| Skills | `system\skills\*\SKILL.md` | write-brief, verify, project-intake, audit (loaded on demand) |
 | Page checker | `system\tools\page-check.mjs` | Hidden-browser check of a web page, always closed afterwards (also the `page_check` tool) |
-| Overlap probe | `system\tools\overlap-probe.mjs` | 3D: which drawn meshes pass through each other (page_check `overlaps: true`, or import in Node) |
 | Launcher | `system\start-ai.ps1` | `unsloth run --model <repo> --gguf-variant <v> --context-length <n> --port 8888 --disable-tools --api-only`, waits for `/v1/models`, reads `/v1/props` n_ctx, writes kilo.json, opens Kilo |
 | Installer | `system\repair.ps1` | Dated backup of Kilo settings, copies config + plugin with the real folder path, writes kilo.json for the primary model |
 
@@ -97,24 +96,21 @@ through two plugin tools.
 - The memory block in the system prompt is no longer rebuilt after each task/memory change mid-chat (that
   forced the model server to re-read the whole chat); it is rebuilt after compaction.
 
-## Smarter checks (after the second Gear City run, 2026-12-17)
-Gear 2 went much better (checker used for every part, builders edited with the edit tool, rotation-axis bug
-found and fixed, ~1 h 40 min). But the "vertical" gears were still flat discs through other gears: the builder
-wrote "interpenetrate - by design" in its report and NOTES.md, its own overlap test skipped same-axis pairs,
-the checker repeated "documented as by-design" and passed, and the coordinator marked it done. A phase sign
-slip also made one diagonal gear pair grind. Changes:
-- `overlap-probe.mjs` + page_check `overlaps: true`: measures the DRAWN scene (world positions, 3 moments),
-  touching is fine, cutting through is listed. Needs `window.__scene = scene`. On gear 2 it lists the fake
-  bevel rings, axles through gears, cars/walkers through the upright ring, and the grinding pair.
+## Smarter checks (2026-12-17, after reviewing a test run)
+The run was much better (checker after every part, builders used the edit tool), but a builder called a
+visible fault "by design" in its report and notes, its own test skipped exactly that case, the checker
+repeated "documented as by-design" and passed, and the coordinator marked it done. General fixes:
 - Plugin quotes warning words from builder/checker reports back to the coordinator ("by design", "not
-  checked", "skipped", "approximation", ...). A checker PASS that excuses a problem does not count as a PASS.
-- Checker: tries to break the work (loopholes in the builder's tests, one independent probe, NOTES.md is not
-  the user's word), aim 18 steps. Briefs need one check of the REAL result, no "by design" exceptions.
-- New skill `3d-scenes`: real meshing (phase formula with the flat-gear sign), real bevel/rack/stacked-shaft
-  options, lift travel ends, riders, checking at several moments.
+  checked", "skipped", "approximation", "no longer ..."). A checker PASS that excuses a problem does not
+  count as a PASS for the done rule.
+- Checker: tries to break the work (loopholes in the builder's tests, one independent check of the riskiest
+  claim, NOTES.md is the builder's word not the user's), aim 18 steps.
+- Briefs: at least one check of the REAL result, no "by design" exceptions. Builder/solo: never hide a
+  problem, never write tests that skip the hard case, test the real program.
+- Prompts are kept free of project-specific know-how (no examples from any one test project).
 
 ## Tests
-`node system\tests\test-plugin.mjs` and `node system\tests\test-overlap.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,
+`node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,
 so it runs on Windows too). Covers tasks, memory tool, helpers, reports, journal, nudges (including the
 typed-while-pending case), compaction, shrinking and the backup with secret scan.
 

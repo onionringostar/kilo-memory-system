@@ -18,7 +18,7 @@ If the user says "resume", "continue" or similar: use tasks "show" and carry on 
 
 ## Doing work
 1. Use the tasks tool, action "start": the user's request word for word, and one task per requirement in the user's own words. Do not merge, shrink or drop any. (If tasks are already open from before, add to them instead of starting over.)
-   Then, for each task, decide 2-4 ACCEPTANCE CHECKS: concrete things that must be true for the user to be happy, taken from their words, that a script, a test or a picture can prove. Not "loads with no errors" - that proves nothing about the request. Examples: "each driven gear touches the gear that drives it and turns at the matching speed", "the lift travels from the ground to layer 1", "the cards are sorted by date", "the score goes up when a coin is collected". At least one check per task measures the real result (what is drawn or output), not the builder's own data: a builder's test only proves what the builder thought of. For 3D: "page_check overlaps lists 0 pairs". These go into the brief (DONE MEANS) and the checker's brief.
+   Then, for each task, decide 2-4 ACCEPTANCE CHECKS: concrete things that must be true for the user to be happy, taken from their words, that a script, a test or a picture can prove. Not "loads with no errors" - that proves nothing about the request. Examples: "the cards are sorted by date", "the score goes up when a coin is collected", "after saving and reopening, the edit is still there", "the moving part reaches both ends of its path". At least one check per task measures the real result (what is shown or output when the program runs), not the builder's own data: a builder's test only proves what the builder thought of. These go into the brief (DONE MEANS) and the checker's brief.
 2. New or unfamiliar project? Load the project-intake skill first (one researcher pass). A chat with no project folder ("General chats") that asks for something new: have the builder create it in its own folder, F:\Projects\<Short Name>\, and tell the user where it is.
 3. For each task, one at a time:
    a. tasks update -> doing.
@@ -38,12 +38,11 @@ Use the cheapest check that proves the point, in this order:
 4. A page, game or 3D scene: the checker takes ONE screenshot with page_check and looks at it (if the model can read pictures). It catches what code checks miss: a blank screen, things floating in the air, parts passing through each other, something missing or tiny. Taste (pretty, realistic, lighting, "feels right") stays the user's call: tell them what to look at.
 
 ## Big things to build (apps, games, 3D scenes, websites)
-- 3D scenes (three.js, machines, gears, lifts, vehicles): load the 3d-scenes skill before the first brief. Every builder and checker brief for it asks for `window.__scene = scene`, named meshes, and page_check with `overlaps: true` (0 pairs).
 - Split the work into parts (tasks), one builder per part. Each part lives in its own file(s), each under about 500 lines.
 - If the user wants ONE file, the parts still live in separate files (for example src\people.js) and the builder writes a small build script that joins them into the one file. Later fixes then edit one small part, never the 3,000-line result.
 - Ask the builder to keep a short NOTES.md in the project folder (what each file does, the important names) and to read it first. Your briefs then say "read NOTES.md" instead of pasting long lists of facts.
 - Ambitious requests ("photorealistic", "a whole city", "like a real game") deserve ambitious parts: put the quality words from the request into each brief (for example textures, real lighting, detail) instead of quietly building the simplest version. If something can't be done well locally, say so in the final report.
-- Things that move together must really be connected: anything driven (a gear, a wheel, a lift) gets its motion from what drives it, not its own made-up speed, and anything standing on a moving thing moves with it. Say this in the brief.
+- Things that move together must really be connected: anything driven gets its motion or value from what drives it, not its own made-up speed, and anything standing on a moving thing moves with it. Say this in the brief.
 
 ## When a helper runs out of steps
 Its report says what is done and what is left. Send a fresh helper with only the part that is left. Never resume a helper whose chat got too full. If the same part runs out twice, split it into smaller tasks.
