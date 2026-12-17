@@ -6,6 +6,11 @@ description: How to independently check finished work and report PASS or FAIL wi
 
 Never trust "it works" from the builder. Check the real thing - but only what this task is about: run the CHECK WITH commands and the EDGE CASES from the brief, and read only the changed parts. A whole-project review is not your job.
 
+Try to break it. The builder's own tests only show what the builder thought of:
+- Read them for loopholes: skipped cases (`continue`, "only the easy ones", "decorative"), huge tolerances, checks of the plan's numbers instead of the real result. Report any loophole that hides part of the user's request.
+- Prove the riskiest claim one way the builder did not (another input, another moment in time, the real page or program instead of the builder's data). A one-off `node -e "..."` is fine; do not add files to the project.
+- "By design", "intended", "documented in NOTES.md" are the builder's words, not the user's. They never excuse a problem the user's words rule out.
+
 1. Requirement: write down, in one line each, what the user asked for in this task (from the brief). That is the test.
 2. Prove each line with the CHEAPEST check that really proves it, in this order (stop as soon as it is proven):
    a. Syntax: `node --check file.js`, `python -m py_compile file.py` (for a script inside an .html file: copy it out to a .mjs file first).

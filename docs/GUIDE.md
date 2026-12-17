@@ -68,6 +68,10 @@ the end the Coordinator tells you what to look at.
 You can run it yourself too:
 `node "F:\Projects\Memory System\system\tools\page-check.mjs" "C:\path\to\page.html"`
 
+The checker tries to break the work instead of just confirming it: it looks for tests that quietly skip
+the hard part and checks the real result itself. The AI may not call a problem "by design": either it is
+fixed or the final report says it is unfinished.
+
 Big builds (games, 3D scenes, websites) are made of small files, each under about 500 lines, with a short
 NOTES.md in the project folder. If you asked for one single file, a small build script joins the parts, so
 fixes only ever touch one small part.

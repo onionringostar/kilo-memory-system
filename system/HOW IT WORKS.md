@@ -96,6 +96,19 @@ through two plugin tools.
 - The memory block in the system prompt is no longer rebuilt after each task/memory change mid-chat (that
   forced the model server to re-read the whole chat); it is rebuilt after compaction.
 
+## Smarter checks (2026-12-17, after reviewing a test run)
+The run was much better (checker after every part, builders used the edit tool), but a builder called a
+visible fault "by design" in its report and notes, its own test skipped exactly that case, the checker
+repeated "documented as by-design" and passed, and the coordinator marked it done. General fixes:
+- Plugin quotes warning words from builder/checker reports back to the coordinator ("by design", "not
+  checked", "skipped", "approximation", "no longer ..."). A checker PASS that excuses a problem does not
+  count as a PASS for the done rule.
+- Checker: tries to break the work (loopholes in the builder's tests, one independent check of the riskiest
+  claim, NOTES.md is the builder's word not the user's), aim 18 steps.
+- Briefs: at least one check of the REAL result, no "by design" exceptions. Builder/solo: never hide a
+  problem, never write tests that skip the hard case, test the real program.
+- Prompts are kept free of project-specific know-how (no examples from any one test project).
+
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,
 so it runs on Windows too). Covers tasks, memory tool, helpers, reports, journal, nudges (including the
