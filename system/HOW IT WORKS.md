@@ -74,6 +74,28 @@ through two plugin tools.
   left running, one tool call hung for hours); briefs of 700-1,400 words; long compaction summaries;
   T9-T16 duplicating T1-T8.
 
+## Quality pass (2026-12-17, after the second Gear City test)
+- ROOT BUG: Kilo copies a native agent's plain `edit: "deny"` onto every subagent it starts
+  (KiloTask.inherited in Kilo 7.8.40). The coordinator overrides the native "code" agent, so since v2 every
+  builder ran WITHOUT edit/write tools and wrote files with PowerShell here-strings (silent failed edits,
+  steps run out). Fix: coordinator `edit: { "*": "deny", "*.coordinator-never-writes": "allow" }` (in
+  kilo.jsonc AND models.ps1). Kilo treats "deny all + a path allow" as an allowlist and does not pass it down.
+  Check after any Kilo update: in kilo.db, builder sessions' `permission` must not contain an edit deny.
+- builder.md: stop and report "NO EDIT TOOL" instead of working around it; the plugin flags such a report to
+  the coordinator as a setup fault.
+- "Done" now means the user's acceptance checks passed: the coordinator writes 2-4 provable checks per task,
+  the plugin refuses `done` for a builder-changed task in a job of 3+ tasks until a checker PASS came after
+  the last builder, and a final checker pass covers the whole request. No "complete" for unchecked work.
+- The checker takes ONE page_check screenshot and looks at it (Qwen 4 reads pictures) to catch plain breakage
+  (blank, floating, overlapping, missing); taste stays with the user.
+- Briefs keep the user's quality words; moving parts derive their speed from their driver; things on moving
+  parts are attached to them.
+- thinking_budget 2048 -> 4096 (reasoning hit the cap on ~20-25% of builder steps); sampling from the model
+  maker (Qwen 4 / 3.8 thinking: temperature 1.0, top_p 0.95, top_k 20, min_p 0; Gemma 4: 1.0 / 0.95 / 64),
+  written as model `options` in kilo.json. Builder steps 40 -> 50, checker 20 -> 25.
+- The memory block in the system prompt is no longer rebuilt after each task/memory change mid-chat (that
+  forced the model server to re-read the whole chat); it is rebuilt after compaction.
+
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,
 so it runs on Windows too). Covers tasks, memory tool, helpers, reports, journal, nudges (including the

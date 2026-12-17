@@ -72,6 +72,13 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
             modalities = [ordered]@{ input = $inputs; output = @("text") }
             limit = [ordered]@{ context = $ctx; output = [Math]::Min(16384, [int]($ctx / 4)) }
         }
+        # The model maker's recommended sampling settings (temperature, top_p, top_k, ...). Kilo sends
+        # none of its own for these models, so without this the server's generic defaults are used.
+        if ($m.sampling) {
+            $opts = [ordered]@{}
+            foreach ($sp in $m.sampling.PSObject.Properties) { if ($sp.Name -notlike "_*") { $opts[$sp.Name] = $sp.Value } }
+            if ($opts.Count -gt 0) { $lists[$engine][$id].options = $opts }
+        }
     }
     $active = $cfg.models.$activeName
     $activeEngine = Get-Engine $active
@@ -86,7 +93,9 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
             prompt = "{file:$rootFwd/system/agents/coordinator.md}"
             steps = 60
             permission = [ordered]@{
-                edit = "deny"; notebook_edit = "deny"
+                # NOT a plain "deny": Kilo copies a plain edit deny onto every helper, which took the builders edit tool away.
+                # "Deny all except a file that never exists" keeps the coordinator read-only without that side effect.
+                edit = [ordered]@{ "*" = "deny"; "*.coordinator-never-writes" = "allow" }
                 bash = [ordered]@{ "*" = "deny"; "git status*" = "allow"; "git log*" = "allow"; "git diff*" = "allow"; "dir*" = "allow"; "ls*" = "allow"; "Get-ChildItem*" = "allow"; "type *" = "allow"; "Get-Content*" = "allow"; "Sort-Object*" = "allow"; "Select-Object*" = "allow"; "Where-Object*" = "allow"; "Format-Table*" = "allow"; "Format-List*" = "allow"; "Measure-Object*" = "allow"; "findstr*" = "allow"; "Select-String*" = "allow"; "Get-FileHash*" = "allow"; "Test-Path*" = "allow"; "git show*" = "allow"; "node --check*" = "allow"; "python -m py_compile*" = "allow"; "py -m py_compile*" = "allow" }
                 task = [ordered]@{ "*" = "deny"; researcher = "allow"; builder = "allow"; checker = "allow" }
             }

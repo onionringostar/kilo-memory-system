@@ -40,6 +40,8 @@ const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
+const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
+const NO_EDIT_RE = /NO EDIT TOOL|no (edit|write|edit\/write) tools? (existed|available|was available)|without (an |the )?edit tool/i
 const TASK_RESULT_MAX = 4000   // characters of a helper's report the coordinator sees (the full report is saved)
 
 // ------------------------------------------------------------------ small helpers
@@ -625,6 +627,12 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           log("a helper was started in the background (the real result will not be saved as a report)")
         } else {
           const file = saveReport(agent, input.args.prompt || input.args.description || "", out)
+          noteHelperOnTask(agent, out)
+          if (agent === "builder" && NO_EDIT_RE.test(out) && output && typeof output.output === "string") {
+            log("SETUP FAULT: a builder reported it had no edit/write tool")
+            output.output += "\n\n[Memory System: this builder had NO edit tool - that is a setup fault, not a code problem. " +
+              "Stop and tell the user: \"The helpers can't edit files - run Install or Repair.bat, then try again.\" Do not send more builders.]"
+          }
           // Long reports fill the coordinator's chat and cause compactions: it sees the start and the end.
           if (output && typeof output.output === "string" && out.length > TASK_RESULT_MAX) {
             output.output = out.slice(0, TASK_RESULT_MAX - 900) +
@@ -717,10 +725,27 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     }),
   }
 
+  // ---- which helper last touched the task that is in progress (for the "checked before done" rule)
+  function noteHelperOnTask(agent, report) {
+    if (agent !== "builder" && agent !== "checker") return
+    const t = loadTasks(project)
+    const doing = t.items.filter((i) => i.status === "doing")
+    if (!doing.length) return
+    const verdict = (String(report || "").match(/\b(PASS|FAIL)\b/) || [])[1] || ""
+    for (const item of doing) {
+      if (agent === "builder") { item.built = (item.built || 0) + 1; item.checked = false }
+      else item.checked = verdict === "PASS"
+    }
+    saveTasks(project, t)
+  }
+
   // ---- tool definitions
   function makeTools(tool, p, touched) {
     const z = tool.schema
-    const refresh = (ctxT) => { if (ctxT && ctxT.sessionID && sessions.has(ctxT.sessionID)) S(ctxT.sessionID).snapshot = "" }
+    // The memory block in the system prompt is NOT rebuilt when tasks or memory change mid-chat: the tool's
+    // own answer already shows the new state, and changing the system prompt makes the model server re-read
+    // the whole chat (tens of thousands of tokens) on the next step. It is rebuilt after a compaction.
+    const refresh = (_ctxT) => {}
     return {
       tasks: tool({
         description: "The project's persistent task list (survives closing the chat, compaction and model switches). " +
@@ -773,6 +798,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               }
             }
             if (args.status === "done" && !(args.note || "").trim()) return "To mark a task done, add a note with the evidence (for example: 'checker PASS - ran the program, the button works')."
+            // A part of a bigger job that a builder changed needs a checker PASS after the last change.
+            if (args.status === "done" && t.items.length >= CHECKED_JOB_SIZE && item.built && !item.checked) {
+              return `T${item.id} was changed by a builder but no checker PASS came after the last change, so it is not marked done. ` +
+                "Send the checker first (load the verify skill): the user's words for this task, its acceptance checks, the files and the check commands."
+            }
             item.status = args.status
             if (args.note !== undefined) item.note = oneLine(args.note, 300)
             item.at = stamp()

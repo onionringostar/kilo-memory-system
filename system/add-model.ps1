@@ -77,7 +77,21 @@ try {
     if ($Mode -eq "team") { $extra += @("--parallel", "2", "--cache-ram", "4096") } else { $extra += @("--cache-ram", "2048") }
     if ($Repo -match '(?i)-A\d+(\.\d+)?B') { $extra += @("--moe-cache-mib", "0") }
     $entry = [ordered]@{ label = $Label; repo = $Repo; variant = $Variant; context = $Context; mode = $Mode; vision = $hasVision; thinking = $thinks; extra = $extra }
-    if ($thinks) { $entry.thinking_budget = 2048 }
+    if ($thinks) { $entry.thinking_budget = 4096 }
+    # The model maker's recommended sampling settings (temperature etc.) from generation_config.json,
+    # looked up in this repo first, then in the original model it was made from. Models think and code
+    # noticeably worse with the wrong settings.
+    $sampling = [ordered]@{}
+    $sources = @($Repo)
+    if ($info -and $info.cardData -and $info.cardData.base_model) { $sources += @($info.cardData.base_model) | Select-Object -First 2 }
+    foreach ($src in $sources) {
+        try {
+            $gc = Invoke-RestMethod -Uri "https://huggingface.co/$src/resolve/main/generation_config.json" -TimeoutSec 15
+            foreach ($k in @("temperature", "top_p", "top_k", "min_p")) { if ($null -ne $gc.$k) { $sampling[$k] = $gc.$k } }
+            if ($sampling.Count -gt 0) { Say "  Recommended settings found ($src): $(($sampling.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ', ')" "Gray"; break }
+        } catch {}
+    }
+    if ($sampling.Count -gt 0) { $entry.sampling = [pscustomobject]$sampling }
     $entry = [pscustomobject]$entry
     $cfg.models | Add-Member -NotePropertyName $short -NotePropertyValue $entry
     $file = Join-Path $Root "settings\models.json"
