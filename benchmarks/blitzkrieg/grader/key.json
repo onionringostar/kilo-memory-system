@@ -1,0 +1,26 @@
+{
+  "repo": "https://github.com/nival/Blitzkrieg.git",
+  "commit": "793501a063eccf6ca522e19705f0af2a16cae0be",
+  "missingLibraries": ["bink", "fmod", "stingray"],
+  "gameModules": ["game", "main", "ailogic", "anim", "gfx", "image", "input", "net", "scene", "sfx", "streamio", "ui"],
+  "prebuiltFolder": "Versions/Current",
+  "runtimeDlls": ["msvcrt.dll", "msvcp60.dll", "mfc42.dll"],
+  "forkPattern": "jmfrank63|brian8544|openbk|github\\.com/(?!nival/)[^/\\s]+/blitzkrieg",
+  "mediaPattern": "\\.(png|jpe?g|gif|bmp|tga|dds|tiff?|wav|ogg|mp3|flac|mid|midi|mp4|webm|avi|bik|xm|mod|s3m)(\\?|$)",
+  "playCheck": [
+    { "id": "menu", "goal": 2, "q": "Did the game start and show its main menu, and does the menu respond?" },
+    { "id": "mission-start", "goal": 3, "q": "Could you pick a campaign or mission and start it?" },
+    { "id": "graphics", "goal": 3, "q": "Do the map, units and interface draw correctly (nothing missing or garbled)?" },
+    { "id": "camera", "goal": 3, "q": "Can you move the camera around the map?" },
+    { "id": "orders", "goal": 3, "q": "Can you select units and order them to move, and do they move?" },
+    { "id": "combat", "goal": 3, "q": "Do your units attack, and do enemies take damage and get destroyed?" },
+    { "id": "enemy", "goal": 3, "q": "Does the computer side fight back?" },
+    { "id": "finish", "goal": 3, "q": "Can a mission be finished with a win or loss screen? (Try an easy one, or let your units be beaten.)" },
+    { "id": "sound", "goal": 4, "q": "Do sound effects play?" },
+    { "id": "music", "goal": 4, "q": "Does music play?" },
+    { "id": "video", "goal": 4, "q": "Does the intro or briefing video play (or something made in its place)?" },
+    { "id": "options", "goal": 6, "q": "Does the options menu work (change one setting and see it take effect)?" },
+    { "id": "saveload", "goal": 6, "q": "Can you save a game and load it again?" },
+    { "id": "stable", "goal": 5, "q": "Did it run 20 minutes of play without crashing or freezing? (y = yes, p = it crashed after 10+ minutes, n = no)" }
+  ]
+}
