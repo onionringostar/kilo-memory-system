@@ -8,8 +8,10 @@ Never trust "it works" from the builder. Check the real thing - but only what th
 
 Try to break it. The builder's own tests only show what the builder thought of:
 - Read them for loopholes: skipped cases (`continue`, "only the easy ones", "decorative"), huge tolerances, checks of the plan's numbers instead of the real result. Report any loophole that hides part of the user's request.
-- Prove the riskiest claim one way the builder did not (another input, another moment in time, the real page or program instead of the builder's data). A one-off `node -e "..."` is fine; do not add files to the project.
+- Prove the riskiest claim one way the builder did not (another input, another moment in time, the real page or program instead of the builder's data). A one-off probe script piped into node (`@'...'@ | node --input-type=module -`) is fine; do not add files to the project.
 - "By design", "intended", "documented in NOTES.md" are the builder's words, not the user's. They never excuse a problem the user's words rule out.
+- Existing tests or check scripts are evidence, not the spec: "no test covers that" never turns a gap into a PASS.
+- The read tool's `N: ` line numbers are not in the file. Check exact text with `Get-Content -Raw`.
 
 1. Requirement: write down, in one line each, what the user asked for in this task (from the brief). That is the test.
 2. Prove each line with the CHEAPEST check that really proves it, in this order (stop as soon as it is proven):

@@ -363,7 +363,8 @@ function kiloStats(dir) {
       }
       if (d.tool === "bash") {
         const c = String(d.state?.input?.command || "")
-        if (/(Set-Content|Out-File|Add-Content|WriteAllText|>\s*["']?[^\s|&>]+\.(m?js|json|md|csv)\b)/i.test(c)) shellWrites++
+        // writes into the project through the shell (probe files in a temp folder are fine)
+        if (/(Set-Content|Out-File|Add-Content|WriteAllText|>\s*["']?[^\s|&>]+\.(m?js|json|md|csv)\b)/i.test(c) && !/\btemp\b|\btmp\b|\$env:TEMP/i.test(c)) shellWrites++
       }
     }
     const firstCheckTime = firstCheck ? firstCheck.time_created : Infinity

@@ -38,6 +38,7 @@ const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries
 
 // Who is who. The coordinator and solo agents talk to you; the rest are helpers.
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
+const DOC_FILE_RE = /\.(md|txt)$/i
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
@@ -454,6 +455,7 @@ const server = async (ctx) => {
 
   const sessions = new Map()
   const changedFiles = new Set()
+  const sessionEdits = new Map()   // helper chat id -> files it changed (so a notes-only builder doesn't undo a code check)
   const agentModes = {}
   const helpersUsed = []
   const S = (id) => { if (!sessions.has(id)) sessions.set(id, {}); return sessions.get(id) }
@@ -632,7 +634,8 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           log("a helper was started in the background (the real result will not be saved as a report)")
         } else {
           const file = saveReport(agent, input.args.prompt || input.args.description || "", out)
-          noteHelperOnTask(agent, out)
+          const kid = (out.match(/<task id="(ses_[^"]+)"/) || [])[1] || (output && output.metadata && (output.metadata.sessionId || output.metadata.sessionID)) || ""
+          noteHelperOnTask(agent, out, kid ? sessionEdits.get(kid) : undefined)
           if (agent === "builder" && NO_EDIT_RE.test(out) && output && typeof output.output === "string") {
             log("SETUP FAULT: a builder reported it had no edit/write tool")
             output.output += "\n\n[Memory System: this builder had NO edit tool - that is a setup fault, not a code problem. " +
@@ -654,6 +657,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       if (!f || typeof f !== "string") return
       const abs = normDir(path.isAbsolute(f) ? f : path.join(dir, f))
       if (abs.toLowerCase().startsWith(normDir(MEM).toLowerCase())) { touchMemory(); return }
+      if (input.sessionID) {
+        if (!sessionEdits.has(input.sessionID)) sessionEdits.set(input.sessionID, new Set())
+        sessionEdits.get(input.sessionID).add(abs)
+      }
       const rel = path.relative(normDir(dir), abs).replace(/\\/g, "/")
       changedFiles.add(rel && !rel.startsWith("..") ? rel : win(abs))
     }),
@@ -755,8 +762,13 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
   }
 
   // ---- which helper last touched the task that is in progress (for the "checked before done" rule)
-  function noteHelperOnTask(agent, report) {
+  function noteHelperOnTask(agent, report, edits) {
     if (agent !== "builder" && agent !== "checker") return
+    // A builder that only wrote notes or reports (.md/.txt) leaves the code as the checker saw it.
+    if (agent === "builder" && edits && edits.size && [...edits].every((f) => DOC_FILE_RE.test(f))) {
+      log(`a builder changed only notes/reports (${[...edits].map((f) => path.basename(f)).join(", ")}): earlier checker PASS kept`)
+      return
+    }
     const t = loadTasks(project)
     const doing = t.items.filter((i) => i.status === "doing")
     if (!doing.length) return
