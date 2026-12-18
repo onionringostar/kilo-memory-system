@@ -1,0 +1,10 @@
+{
+  "README.md": "627eecc648c018e575e608a4d80cd86a2fd2c2f4512088885b6a03db59c20b57",
+  "TODO.md": "cc30846821c0daae957077d7410c760ba2cd1ce2225aae985c3146713d7308b0",
+  "package.json": "c7d734b4818c4066162be68f3b5f183dc9547e2dbecc468a71311bddf6da588e",
+  "src/cli.js": "d6ed70ad46f900a06fce995db858dc6adf10b66870aff954953af77e729ca748",
+  "src/csv.js": "bd4f2af86a1d7b42530869025cab66d984145b36017f05eb810a48959d286616",
+  "src/parser.js": "fbf2099a2181c9a12c2ae5ed7fd5fd9eb25428627dcc43bea8aadde608a4ca57",
+  "src/sheet.js": "55f326249fc494fad352c37d217a0556aafa5971a65ffe2451c3a9e8e6d5a265",
+  "test/sheet.test.js": "08d55f76ee16ce935adab4cbebbeb117aeef465a02b935d005d6ecc38ea742d6"
+}

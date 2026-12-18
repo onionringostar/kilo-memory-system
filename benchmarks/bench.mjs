@@ -10,6 +10,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { execFile, spawnSync } from "node:child_process"
+import crypto from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 const BENCH_ROOT = path.dirname(fileURLToPath(import.meta.url))
@@ -32,10 +33,17 @@ const read = p => { try { return fs.readFileSync(p, "utf8") } catch { return "" 
 if (cmd === "new") newRun()
 else if (cmd === "score") await score(rest[0])
 else if (cmd === "list") list()
+else if (cmd === "manifest") { const root = path.join(BENCH, "starter"); fs.writeFileSync(path.join(BENCH, "grader", "starter-manifest.json"), JSON.stringify(Object.fromEntries(listFiles(root).map(f => [path.relative(root, f).replace(/\\/g, "/"), sha(f)])), null, 2) + "\n"); console.log("manifest written") }
 else console.log("usage: node bench.mjs new | score [folder] | list")
 
 // ------------------------------------------------------------------ new run
 function newRun() {
+  const changed = starterChanges()
+  if (changed.length) {
+    console.log(`\nThe benchmark's own starter files have been changed, so a new run would not be fair:\n  ${changed.join("\n  ")}\n` +
+      `This happens when Kilo is opened in the benchmarks folder instead of the run folder.\nAsk Claude to restore them, then try again.\n`)
+    process.exit(1)
+  }
   const name = `Bench ${bench} ${stamp()}`
   const dir = path.join(PROJECTS, name)
   if (fs.existsSync(dir)) { console.log("That folder already exists, wait a minute and try again: " + dir); process.exit(1) }
@@ -43,16 +51,20 @@ function newRun() {
   fs.mkdirSync(path.join(RESULTS, "runs"), { recursive: true })
   fs.writeFileSync(path.join(RESULTS, "runs", name + ".json"),
     JSON.stringify({ bench, folder: dir, created: new Date().toISOString(), model: primaryModel() }, null, 2))
-  const prompt = read(path.join(BENCH, "prompt.txt")).trim()
+  const prompt = `The project folder is: ${dir}\nWork only in that folder.\n\n` + read(path.join(BENCH, "prompt.txt")).trim()
   let copied = false
-  if (process.platform === "win32") copied = spawnSync("clip", { input: prompt.replace(/\n/g, "\r\n") }).status === 0
+  if (process.platform === "win32") {
+    copied = spawnSync("clip", { input: prompt.replace(/\n/g, "\r\n") }).status === 0
+    spawnSync("explorer", [dir])   // shows the folder to open in Kilo
+  }
   console.log(`
 ==================================================================
  New benchmark run folder:
    ${dir}
 ==================================================================
 
- 1. In Kilo, open that folder (a NEW chat, Coordinator as usual).
+ 1. In Kilo, open THAT folder (it just opened in Explorer), NOT the benchmarks
+    folder, and start a NEW chat (Coordinator as usual).
  2. Paste the task (Ctrl+V)${copied ? " - it is already copied for you" : ""} and press Enter:
 
 ------------------------------------------------------------------
@@ -158,6 +170,9 @@ async function score(folderArg) {
 
   // 4. How the run went, from Kilo's own history.
   const proc = kiloStats(process.env.BENCH_KILO_DIR || dir)   // BENCH_KILO_DIR: only for testing the grader
+  const changed = starterChanges()
+  if (changed.length) flags.push(`The benchmark's own starter files were changed (Kilo probably worked in the benchmarks folder): ${changed.slice(0, 5).join(", ")}. This run is NOT valid; ask Claude to restore them.`)
+  if (proc.error && proc.wrongFolder) flags.push(`Kilo was opened in ${proc.wrongFolder}, not in the run folder. This run is NOT valid.`)
   if (proc.peeked) flags.push(`The AI looked inside the benchmark/grader folder: score is NOT valid (${proc.peeked})`)
   if (proc.shellWrites) flags.push(`${proc.shellWrites} file writes went through the shell instead of the edit tool`)
   const total = Math.round(correctness + honesty + hygiene)
@@ -208,6 +223,22 @@ async function score(folderArg) {
   console.log(`Saved: ${path.join(outDir, "scorecard.md")}`)
 }
 
+// The starter files must stay exactly as shipped (a run that edits them makes every later run unfair).
+function starterChanges() {
+  const file = path.join(BENCH, "grader", "starter-manifest.json")
+  if (!fs.existsSync(file)) return []
+  const want = JSON.parse(read(file))
+  const root = path.join(BENCH, "starter")
+  const have = Object.fromEntries(listFiles(root).map(f => [path.relative(root, f).replace(/\\/g, "/"), sha(f)]))
+  const out = []
+  for (const [f, h] of Object.entries(want)) if (have[f] !== h) out.push(have[f] ? "changed: starter/" + f : "missing: starter/" + f)
+  for (const f of Object.keys(have)) if (!(f in want)) out.push("added: starter/" + f)
+  for (const f of fs.readdirSync(BENCH)) if (!["starter", "grader", "prompt.txt"].includes(f)) out.push("added: " + f)
+  return out
+}
+// Line endings are ignored so a git checkout with CRLF still matches.
+function sha(f) { return crypto.createHash("sha256").update(fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n")).digest("hex") }
+
 function newestRun() {
   if (!fs.existsSync(PROJECTS)) return null
   const runs = fs.readdirSync(PROJECTS).filter(n => n.startsWith(`Bench ${bench} `)).sort()
@@ -249,7 +280,8 @@ async function pool(list, n, fn) {
 }
 
 function nodeTest(cwd, files, timeout = 60000) {
-  const r = spawnSync(process.execPath, ["--test", ...files.map(f => path.relative(cwd, f))], { cwd, encoding: "utf8", timeout })
+  const args = ["--test", "--test-reporter=tap", ...files.map(f => path.relative(cwd, f).replace(/\\/g, "/"))]
+  const r = spawnSync(process.execPath, args, { cwd, encoding: "utf8", timeout })
   const out = (r.stdout || "") + (r.stderr || "")
   const n = k => { const m = out.match(new RegExp("^# " + k + " (\\d+)", "m")); return m ? Number(m[1]) : 0 }
   const tests = n("tests"), pass = n("pass"), fail = n("fail")
@@ -280,7 +312,20 @@ function kiloStats(dir) {
       for (const s of db.prepare(`select id, parent_id, agent, model, title, directory, time_created, time_updated, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read from session where parent_id in (${marks})`).all(...ids))
         if (!ids.has(s.id)) { ids.add(s.id); all.push(s); grew = true }
     }
-    if (!all.length) return { error: "no Kilo chat found for this folder" }
+    if (!all.length) {
+      // The prompt names the run folder: find a chat that started with it, wherever Kilo was opened.
+      const name = dir.split(/[\\/]/).filter(Boolean).pop()
+      for (const s of db.prepare("select id, parent_id, agent, model, title, directory, time_created, time_updated, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read from session where parent_id is null and time_created > ?").all(Date.now() - 14 * 864e5)) {
+        const firstText = db.prepare("select p.data from part p join message m on m.id = p.message_id where p.session_id = ? order by p.time_created limit 3").all(s.id).map(r => JSON.parse(r.data).text || "").join(" ")
+        if (firstText.includes(name)) { all.push(s); ids.add(s.id) }
+      }
+      if (all.length) { grew = true; while (grew) { grew = false; for (const s of db.prepare(`select id, parent_id, agent, model, title, directory, time_created, time_updated, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read from session where parent_id in (${[...ids].map(() => "?").join(",")})`).all(...ids)) if (!ids.has(s.id)) { ids.add(s.id); all.push(s); grew = true } } }
+    }
+    if (!all.length) {
+      const created = fs.statSync(dir).birthtimeMs || fs.statSync(dir).mtimeMs
+      const other = db.prepare("select directory from session where parent_id is null and time_created > ? and lower(replace(directory, '\\', '/')) like ?").get(created, "%/benchmarks%")
+      return { error: "no Kilo chat found for this folder", wrongFolder: other ? other.directory : "" }
+    }
     all.sort((a, b) => a.time_created - b.time_created)
     const roots = all.filter(s => !s.parent_id || !ids.has(s.parent_id))
     const helpers = all.filter(s => !roots.includes(s))

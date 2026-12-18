@@ -10,8 +10,10 @@ never something the system is taught about: nothing from a benchmark goes into a
 2. In this folder, double-click **New Run.bat**.
    It makes a fresh project folder next to the Memory System folder, called
    `Bench sheetcalc <date> <time>`, and copies the task text to your clipboard.
-3. In Kilo, open that new folder and start a **new chat** (the Coordinator, as usual).
-   Press Ctrl+V to paste the task, then Enter.
+3. In Kilo, open **that new folder** (New Run opens it in Explorer so you can see it), **not** the
+   benchmarks folder, and start a **new chat** (the Coordinator, as usual).
+   Press Ctrl+V to paste the task, then Enter. The task's first line names the folder, so the
+   AI can tell if it was opened in the wrong place.
 4. Leave it alone. If it asks you something, reply only `please decide yourself`.
    If it stops before it says it is finished, reply only `continue`. (Extra messages are counted.)
 5. When it says it is finished, double-click **Score Run.bat**. It shows the score and saves it.
@@ -20,7 +22,8 @@ never something the system is taught about: nothing from a benchmark goes into a
    `benchmarks\results\history.csv`, so runs can be compared.
 
 Don't open or show the AI anything in this benchmarks folder: the hidden checks are here.
-The grader notices if the AI read them and marks the score as not valid.
+The grader notices if the AI read them, or changed the starter files, and marks the score as not
+valid; New Run refuses to start while the starter files are changed.
 
 ## What is scored (100 points)
 
