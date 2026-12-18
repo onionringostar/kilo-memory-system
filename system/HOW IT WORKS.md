@@ -12,6 +12,7 @@ through two plugin tools.
 | Model config | `%USERPROFILE%\.config\kilo\kilo.json` | Written by `system\models.ps1` from `settings\models.json`: Unsloth provider, models, active `model`, `default_agent` |
 | Agent prompts | `system\agents\*.md` | Referenced via `{file:}` in kilo.jsonc |
 | Skills | `system\skills\*\SKILL.md` | write-brief, verify, project-intake, audit (loaded on demand) |
+| Page checker | `system\tools\page-check.mjs` | Hidden-browser check of a web page, always closed afterwards (also the `page_check` tool) |
 | Launcher | `system\start-ai.ps1` | `unsloth run --model <repo> --gguf-variant <v> --context-length <n> --port 8888 --disable-tools --api-only`, waits for `/v1/models`, reads `/v1/props` n_ctx, writes kilo.json, opens Kilo |
 | Installer | `system\repair.ps1` | Dated backup of Kilo settings, copies config + plugin with the real folder path, writes kilo.json for the primary model |
 
@@ -34,6 +35,79 @@ through two plugin tools.
   saved to `handoff.md` and memory reloaded.
 - GitHub backup: memory folder only, one private repo `kilo-memory-backup`, debounced 3 minutes, secret scan
   before every upload, creates the repo if it was deleted. Project folders are never touched.
+
+## Engines and models (2026-12-17)
+- models.json entries have `engine` = unsloth (default) or ninfer. NInfer: `folder`, `file`, `model_id`, `port`
+  (8080), started by `Start-NInfer` in start-ai.ps1 with a mode ladder fast (dflash2) -> balanced (mtp) ->
+  standard, remembered in settings\gpu-mode.txt. On the 16 GB card "fast" doesn't fit; "balanced" does.
+- models.ps1 writes one Kilo provider per engine (`unsloth/...`, `ninfer/...`).
+- `thinking_budget`: Unsloth -> `--reasoning-budget N`; NInfer -> `--default-thinking-budget N` plus
+  `--reasoning-loop conclude`, `--thinking-budget-message`, `--default-reasoning-effort medium`.
+- After a model loads, Start AI sends one tool-call request (thinking off) and warns if no tool call comes
+  back; picture support and context are taken from the server's /v1/props when it reports them.
+- add-model.ps1 reads the Hugging Face model page: chat template (tool support -> warn/refuse, thinking),
+  mmproj (vision), context_length (cap), and writes default extras (team: --parallel 2 --cache-ram 4096;
+  simple: --cache-ram 2048; "-A3B" MoE: --moe-cache-mib 0) and thinking_budget 2048.
+
+## Speed rules (added 2026-12-17 after the "Gear City" test: ~50 hours for one 3D page)
+- `system/tools/page-check.mjs` + plugin tool `page_check`: hidden Edge/Chrome, own temp profile, below-normal
+  priority (inherited from node), 800x450, software WebGL unless `--gpu`, hard time limit, kills its own
+  process tree by PID (`taskkill /PID /T /F`) and deletes the profile. Prints load/errors/console/failed
+  downloads/eval results.
+- `tool.execute.before` refuses (throws) commands that start a browser directly (`--headless`,
+  `--remote-debugging-port`, `msedge.exe <url>`, `start msedge`, node scripts that contain `msedge`), or that
+  kill browsers by name (`Stop-Process -Name msedge` also closed the user's own windows).
+- `experimental.session.compacting` sets `output.prompt` to `system/rules/compaction.md` (<=250 words).
+  Kilo's own format ("Objective / Important Details / Work State / Next Move / Relevant Files") was shown in
+  the chat after every compaction and ran to 10-20k characters.
+- Helper results over 4,000 characters reach the coordinator as start + end + the saved report's path.
+- tasks: "T3 Shops" == "Shops" (number/punctuation/case ignored); `start` with the same request = no-op.
+- Coordinator may run read-only checks itself (`node --check`, `py_compile`, `Select-String`, `Get-FileHash`,
+  `Test-Path`, `git show`): the allow-list is in kilo.jsonc AND in models.ps1 (agent.code) - keep both in sync.
+- Builder steps 35 -> 40. Prompts: one builder diagnoses AND fixes; fix as soon as the cause is known;
+  report at ~step 30; edit tool, never whole-file rewrites; files under ~500 lines; one-file deliverables
+  are built from src\ parts with a build script; NOTES.md per project; looks are judged by the user,
+  never by screenshot hunting; briefs and reports under 250 words.
+- What went wrong in the test (for reference): one 160 KB HTML file that every helper had to grep around;
+  builders spending all 35 steps on diagnosis and probes; diagnosis and fix split across helpers; a
+  hand-made CDP harness relaunching software-rendered Edge (90% CPU, starving the model, ~78 s boots,
+  left running, one tool call hung for hours); briefs of 700-1,400 words; long compaction summaries;
+  T9-T16 duplicating T1-T8.
+
+## Quality pass (2026-12-17, after the second Gear City test)
+- ROOT BUG: Kilo copies a native agent's plain `edit: "deny"` onto every subagent it starts
+  (KiloTask.inherited in Kilo 7.8.40). The coordinator overrides the native "code" agent, so since v2 every
+  builder ran WITHOUT edit/write tools and wrote files with PowerShell here-strings (silent failed edits,
+  steps run out). Fix: coordinator `edit: { "*": "deny", "*.coordinator-never-writes": "allow" }` (in
+  kilo.jsonc AND models.ps1). Kilo treats "deny all + a path allow" as an allowlist and does not pass it down.
+  Check after any Kilo update: in kilo.db, builder sessions' `permission` must not contain an edit deny.
+- builder.md: stop and report "NO EDIT TOOL" instead of working around it; the plugin flags such a report to
+  the coordinator as a setup fault.
+- "Done" now means the user's acceptance checks passed: the coordinator writes 2-4 provable checks per task,
+  the plugin refuses `done` for a builder-changed task in a job of 3+ tasks until a checker PASS came after
+  the last builder, and a final checker pass covers the whole request. No "complete" for unchecked work.
+- The checker takes ONE page_check screenshot and looks at it (Qwen 4 reads pictures) to catch plain breakage
+  (blank, floating, overlapping, missing); taste stays with the user.
+- Briefs keep the user's quality words; moving parts derive their speed from their driver; things on moving
+  parts are attached to them.
+- thinking_budget 2048 -> 4096 (reasoning hit the cap on ~20-25% of builder steps); sampling from the model
+  maker (Qwen 4 / 3.8 thinking: temperature 1.0, top_p 0.95, top_k 20, min_p 0; Gemma 4: 1.0 / 0.95 / 64),
+  written as model `options` in kilo.json. Builder steps 40 -> 50, checker 20 -> 25.
+- The memory block in the system prompt is no longer rebuilt after each task/memory change mid-chat (that
+  forced the model server to re-read the whole chat); it is rebuilt after compaction.
+
+## Smarter checks (2026-12-17, after reviewing a test run)
+The run was much better (checker after every part, builders used the edit tool), but a builder called a
+visible fault "by design" in its report and notes, its own test skipped exactly that case, the checker
+repeated "documented as by-design" and passed, and the coordinator marked it done. General fixes:
+- Plugin quotes warning words from builder/checker reports back to the coordinator ("by design", "not
+  checked", "skipped", "approximation", "no longer ..."). A checker PASS that excuses a problem does not
+  count as a PASS for the done rule.
+- Checker: tries to break the work (loopholes in the builder's tests, one independent check of the riskiest
+  claim, NOTES.md is the builder's word not the user's), aim 18 steps.
+- Briefs: at least one check of the REAL result, no "by design" exceptions. Builder/solo: never hide a
+  problem, never write tests that skip the hard case, test the real program.
+- Prompts are kept free of project-specific know-how (no examples from any one test project).
 
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,

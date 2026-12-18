@@ -1,6 +1,6 @@
 # =====================================================================================
-#  Start AI - starts your AI model in Unsloth with the right settings, connects Kilo to it,
-#  then opens Kilo Desktop. Run it by double-clicking "Start AI.bat".
+#  Start AI - starts your AI model (in Unsloth, or Qwen 3.8 in NInfer) with the right settings,
+#  connects Kilo to it, then opens Kilo Desktop. Run it by double-clicking "Start AI.bat".
 #  Keep the window open while you use the AI (closing it stops the model).
 #
 #  Which models you have, and which one is the main one: settings\models.json
@@ -28,6 +28,7 @@ if (-not $Model) {
         $m = $cfg.models.($names[$i])
         $tag = if ($names[$i] -eq $cfg.primary) { "  <- main model (just press Enter)" } else { "" }
         $mode = if ($m.mode -eq "simple") { "simple mode" } else { "coordinator + helpers" }
+        if ((Get-Engine $m) -eq "ninfer") { $mode += ", NInfer" }
         Say ("   {0}. {1}  [{2}]{3}" -f ($i + 1), $m.label, $mode, $tag)
     }
     $pick = (Read-Host "Number").Trim()
@@ -65,15 +66,8 @@ function Open-Kilo {
     }
     if ($exe) { Say "Opening Kilo..." "Green"; Start-Process $exe } else { Say "Now open Kilo Desktop from the Start menu." "Green" }
 }
-function Connect-Kilo($loaded) {
-    $ctx = [int]$m.context
-    try {
-        $props = Api "/v1/props"
-        $n = 0
-        if ($props.default_generation_settings.n_ctx) { $n = [int]$props.default_generation_settings.n_ctx } elseif ($props.n_ctx) { $n = [int]$props.n_ctx }
-        if ($n -ge 8192) { $ctx = $n }
-    } catch {}
-    $agent = Write-KiloModels $cfg $Model $ctx $loaded.id
+function Connect-Kilo($loadedId, [int]$ctx, $vision) {
+    $agent = Write-KiloModels $cfg $Model $ctx $loadedId $vision
     Say ""
     Say "  Ready: $($m.label)" "Green"
     Say "  Memory size (context): $ctx tokens" "Green"
@@ -81,12 +75,153 @@ function Connect-Kilo($loaded) {
     else { Say "  Kilo opens in simple mode (one assistant, no helpers) - best for this smaller model." "Green" }
     if ($ctx -lt 32768) { Say "  Warning: only $ctx tokens fit. Big jobs may struggle. Try a smaller 'context' in settings\models.json if it won't load bigger." "Yellow" }
 }
+function Server-Info {        # context size and picture support, as the running Unsloth server reports them
+    $info = @{ ctx = [int]$m.context; vision = $null }
+    try {
+        $props = Api "/v1/props"
+        $n = 0
+        if ($props.default_generation_settings.n_ctx) { $n = [int]$props.default_generation_settings.n_ctx } elseif ($props.n_ctx) { $n = [int]$props.n_ctx }
+        if ($n -ge 8192) { $info.ctx = $n }
+        if ($props.modalities -and $null -ne $props.modalities.vision) { $info.vision = [bool]$props.modalities.vision }
+    } catch {}
+    return $info
+}
+# A quick test that the model really calls tools (Kilo can't read or change files without them).
+# Many home-made or "uncensored" model versions have a chat template without tool support.
+function Test-ToolUse($url, $modelId, $headers, $engine) {
+    Say "  Checking that the model can use Kilo's tools..." "DarkGray"
+    $body = [ordered]@{
+        model = $modelId; max_tokens = 800; temperature = 0
+        messages = @(@{ role = "user"; content = "Use the get_time tool to get the time in Paris. Do not answer with text." })
+        tools = @(@{ type = "function"; function = @{ name = "get_time"; description = "Get the current time in a city"
+                     parameters = @{ type = "object"; properties = @{ city = @{ type = "string" } }; required = @("city") } } })
+    }
+    if ($engine -eq "ninfer") { $body.reasoning_effort = "none" } else { $body.chat_template_kwargs = @{ enable_thinking = $false } }
+    try {
+        $r = Invoke-RestMethod -Uri "$url/v1/chat/completions" -Method Post -Headers $headers -ContentType "application/json" `
+             -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 10))) -TimeoutSec 180
+        $tc = @($r.choices[0].message.tool_calls)
+        if ($tc.Count -gt 0 -and $tc[0].function.name -eq "get_time") { Say "  Tools: OK" "Green"; return }
+        Say "" ; Say "  WARNING: this model did not use Kilo's tools in a quick test." "Yellow"
+        Say "  It can chat, but it will probably fail at reading or changing files, and jobs will stall." "Yellow"
+        Say "  Models from 'unsloth/...' on Hugging Face usually work; home-made or 'uncensored' versions often don't." "Yellow"
+    } catch { Say "  (Couldn't run the tool test: $($_.Exception.Message))" "DarkGray" }
+}
+function Test-Answers($p) {   # true if anything at all answers on that port
+    try { Invoke-WebRequest -Uri "http://127.0.0.1:$p/v1/models" -UseBasicParsing -TimeoutSec 3 | Out-Null; return $true }
+    catch { return [bool]($_.Exception.Response) }
+}
+
+# =====================================================================================
+#  NInfer (Qwen 3.8): fastest mode first; if it doesn't fit on the graphics card the next one
+#  is tried automatically, and the one that worked is remembered.
+# =====================================================================================
+function Start-NInfer {
+    $nport = if ($m.port) { [int]$m.port } else { 8080 }
+    $nbase = "http://127.0.0.1:$nport"
+    $id = Get-ModelId $m
+    $ctx = if ($m.context) { [int]$m.context } else { 65536 }
+    $budget = if ($m.thinking_budget) { [int]$m.thinking_budget } else { 3072 }
+    if (Test-Answers $nport) {
+        Say "Qwen 3.8 (NInfer) is already running." "Green"
+        Connect-Kilo $id $ctx ([bool]$m.vision); Open-Kilo
+        Say ""; Say "You can close this window (the model keeps running in the other one)."; Start-Sleep 8; exit
+    }
+    if ((Test-Answers $port) -and (Loaded-Model)) {
+        Stop-Here "A model is running in Unsloth right now, and only one fits on the graphics card.`nClose the Unsloth app (or the other 'AI engine' window), then run Start AI again."
+    }
+    $dir = Find-NInfer $m
+    if (-not $dir) { Stop-Here "Can't find NInfer (the folder with ninfer-serve.exe). Put its folder under 'folder' for this model in settings\models.json." }
+    $server = Join-Path $dir "ninfer-serve.exe"
+    $file = if ($m.file) { [string]$m.file } else { "models\qwen3_8_27b.ninfer" }
+    $modelFile = if ([IO.Path]::IsPathRooted($file)) { $file } else { Join-Path $dir $file }
+    if (-not (Test-Path $modelFile)) { Stop-Here "Can't find the model file: $modelFile" }
+
+    $common = @(
+        "--host", "127.0.0.1", "--port", "$nport", "--model-id", $id,
+        "--max-concurrency", "1", "--max-context", "$ctx", "--kv-capacity", "$ctx",
+        "--kv-dtype", "rk4v4", "--gdn-state-fp16", "--prefill-cublas", "--prefill-chunk", "2048",
+        "--max-pending-requests", "16", "--pending-timeout-ms", "600000",
+        "--max-private-continuations", "8", "--max-shared-prefixes", "8",
+        "--host-state-slots", "32", "--host-kv-mib", "8192", "--auto-prefix-grid",
+        # Against overthinking: a hard cap on thinking, a nudge to answer when it is reached, and
+        # "conclude" ends thinking that goes round in circles.
+        "--default-thinking-budget", "$budget", "--reasoning-loop", "conclude",
+        "--thinking-budget-message", "`"Thinking limit reached. Decide now and act.`"",   # quoted: Start-Process joins arguments with spaces
+        "--default-reasoning-effort", "medium",
+        "--log-stats-interval-ms", "2000"
+    )
+    if ($m.extra) { $common += @($m.extra) }
+    $modes = [ordered]@{
+        "fast"     = @{ label = "fast mode (DFlash2 speed-up)"; args = @("--spec", "dflash2", "--draft-tokens", "7", "--lm-head-draft") }
+        "balanced" = @{ label = "balanced mode (MTP speed-up)"; args = @("--spec", "mtp", "--draft-tokens", "3", "--lm-head-draft") }
+        "standard" = @{ label = "standard mode"; args = @() }
+    }
+    $vision = [bool]$m.vision
+    if ($vision) { foreach ($k in @($modes.Keys)) { $modes[$k].args += @("--vision", "--vision-residency", "overlay") } }
+    $modeFile = Join-Path $Root "settings\gpu-mode.txt"
+    $names = @($modes.Keys)
+    $start = 0
+    if (Test-Path $modeFile) { $i = [array]::IndexOf($names, ([IO.File]::ReadAllText($modeFile)).Trim()); if ($i -ge 0) { $start = $i } }
+    for ($n = $start; $n -lt $names.Count; $n++) {
+        $mode = $names[$n]
+        $out = Join-Path $logDir "ninfer-$mode.log"
+        $err = Join-Path $logDir "ninfer-$mode-errors.log"
+        Say "  Loading Qwen 3.8 in $($modes[$mode].label) - usually 20-60 seconds..." "White"
+        $p = Start-Process -FilePath $server -ArgumentList (@("`"$modelFile`"") + $common + $modes[$mode].args) -WorkingDirectory $dir `
+             -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+        $ready = $false; $t0 = Get-Date
+        while (-not $p.HasExited -and ((Get-Date) - $t0).TotalMinutes -lt 10) {
+            Start-Sleep 2
+            try { Invoke-WebRequest -Uri "$nbase/v1/models" -UseBasicParsing -TimeoutSec 3 | Out-Null; $ready = $true; break } catch {}
+        }
+        if ($ready) {
+            [IO.File]::WriteAllText($modeFile, $mode)
+            Connect-Kilo $id $ctx $vision
+            Test-ToolUse $nbase $id @{} "ninfer"
+            Open-Kilo
+            Say ""
+            Say "  Keep this window open while you use the AI. Close it to stop the model and free the graphics card." "Cyan"
+            Say "  Live speed (tokens per second) shows below while the AI works:" "Cyan"
+            Say ""
+            $pos = @{ $out = 0; $err = 0 }
+            while (-not $p.HasExited) {
+                foreach ($f in @($out, $err)) {
+                    try {
+                        $fs = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')
+                        if ($pos[$f] -eq 0) { $pos[$f] = $fs.Length }
+                        if ($fs.Length -gt $pos[$f]) {
+                            [void]$fs.Seek($pos[$f], 'Begin')
+                            $chunk = (New-Object IO.StreamReader($fs)).ReadToEnd()
+                            $pos[$f] = $fs.Length
+                            $chunk.TrimEnd() -split "`r?`n" | ForEach-Object { if ($_.Trim()) { Write-Host $_ } }
+                        }
+                        $fs.Close()
+                    } catch {}
+                }
+                Start-Sleep -Milliseconds 700
+            }
+            Stop-Here "The AI engine stopped. Details are in $logDir"
+        }
+        if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
+        $text = (Get-Content $out -Raw -ErrorAction SilentlyContinue) + (Get-Content $err -Raw -ErrorAction SilentlyContinue)
+        if ($text -match "runtime reservation requires|failed to pin|out of memory|cudaMalloc") { Say "  That mode doesn't fit on the graphics card right now." "Yellow" }
+        else { Say "  That mode didn't start (details: $err)." "Yellow" }
+        if ($n + 1 -lt $names.Count) { Say "  Trying a lighter mode..." "Yellow" }
+    }
+    Remove-Item $modeFile -ErrorAction SilentlyContinue
+    Stop-Here "Qwen 3.8 could not start in any mode. Most likely another program is using the graphics card (Unsloth, a game). Close it and try again. Details: $logDir"
+}
+if ((Get-Engine $m) -eq "ninfer") { Start-NInfer; exit }
+if (Test-Answers 8080) {
+    Stop-Here "Qwen 3.8 (NInfer) is running in another window, and only one model fits on the graphics card.`nClose that window, then run Start AI again."
+}
 
 # ---- 2. Already running?
 $loaded = Loaded-Model
 if ($loaded -and (Same-Model $loaded.id)) {
     Say "The model is already running." "Green"
-    Connect-Kilo $loaded; Open-Kilo
+    $si = Server-Info; Connect-Kilo $loaded.id $si.ctx $si.vision; Open-Kilo
     Say ""; Say "You can close this window (the model keeps running in the other one)."; Start-Sleep 8; exit
 }
 if ($loaded) {
@@ -101,6 +236,8 @@ $runArgs = @("run", "--model", $m.repo)
 if ($m.variant) { $runArgs += @("--gguf-variant", $m.variant) }
 $runArgs += @("--context-length", "$([int]$m.context)", "--port", "$port", "--disable-tools", "--api-only")
 if ($m.extra) { $runArgs += @($m.extra) }
+# Against overthinking: a hard cap on the model's thinking (tokens), unless "extra" already sets one.
+if ($m.thinking_budget -and -not (@($m.extra) -contains "--reasoning-budget")) { $runArgs += @("--reasoning-budget", "$([int]$m.thinking_budget)") }
 Say "  (first start can take a few minutes while the model loads)" "DarkGray"
 $proc = Start-Process -FilePath $unsloth -ArgumentList $runArgs -NoNewWindow -PassThru
 $deadline = (Get-Date).AddMinutes(45)      # a first start may download many GB
@@ -116,7 +253,10 @@ if (-not $loaded) {
     if ($proc.HasExited) { Stop-Here "Unsloth stopped while loading the model. Read the messages above. If it ran out of memory, lower 'context' for this model in settings\models.json (for example 32768) and try again." }
     Stop-Here "The model did not start within 45 minutes. Read the messages above."
 }
-Connect-Kilo $loaded
+$si = Server-Info
+Connect-Kilo $loaded.id $si.ctx $si.vision
+$hdr = @{}; $k = Get-Key; if ($k -and $k -ne "not-set-yet") { $hdr.Authorization = "Bearer $k" }
+Test-ToolUse $base $loaded.id $hdr "unsloth"
 Open-Kilo
 Say ""
 Say "  Keep this window open while you use the AI. Close it to stop the model and free the graphics card." "Cyan"

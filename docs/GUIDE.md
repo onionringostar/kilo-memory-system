@@ -53,12 +53,53 @@ delegating). You can also pick it from Kilo's agent menu at any time.
 - Long procedures (writing briefs, verifying, project intake, audits) are skills that load only when used.
 - Old tool output is shortened before the model runs out of room; the start and the end (where errors and
   test results usually are) are kept.
+- Long helper reports are shortened for the Coordinator (the full report is saved), and the summary Kilo
+  writes when a chat gets long is kept to about 250 words.
+- The same task can't be added twice (also not as "T3 Shops" next to "Shops").
+
+## Checking work without slowing your PC
+
+Checks go from cheap to expensive, and stop as soon as something is proven: a syntax check (seconds),
+then a tiny test script, then for web pages ONE run of the page checker. The page checker opens a hidden
+browser at low priority, lists errors, and always closes it again - only the one it started, never your own
+browser windows. Starting Edge or Chrome any other way is blocked. How something LOOKS is left to you: at
+the end the Coordinator tells you what to look at.
+
+You can run it yourself too:
+`node "F:\Projects\Memory System\system\tools\page-check.mjs" "C:\path\to\page.html"`
+
+The checker tries to break the work instead of just confirming it: it looks for tests that quietly skip
+the hard part and checks the real result itself. The AI may not call a problem "by design": either it is
+fixed or the final report says it is unfinished.
+
+Big builds (games, 3D scenes, websites) are made of small files, each under about 500 lines, with a short
+NOTES.md in the project folder. If you asked for one single file, a small build script joins the parts, so
+fixes only ever touch one small part.
 
 ## Models
 
 `settings\models.json` lists your models. Each has `repo` and `variant` (as Unsloth names them), `context`
 (how many tokens it holds at once) and `mode` (`team` or `simple`). `primary` is the one Start AI uses when
 you just press Enter. To add a model, copy a block, give it a new short name, and fill in the fields.
+
+**Qwen 3.8 27B in NInfer** is in the list too (`"engine": "ninfer"`, `folder` = where NInfer is). Start AI
+starts it on port 8080 in the fastest mode that fits on the graphics card (DFlash2, then MTP, then plain) and
+remembers which one worked. On this PC it decoded at about 85-100 tokens per second.
+
+**Thinking:** `thinking_budget` is the most tokens a model may think before it has to answer (Qwen 4 and
+Qwen 3.8: 4096). 2048 cut the model off mid-thought on about a quarter of the builder's steps, so it was
+raised. NInfer also stops thinking that goes round in circles (`--reasoning-loop conclude`). Choosing "max"
+thinking in Kilo doesn't raise these caps.
+
+**Sampling:** `sampling` holds the model maker's recommended settings (temperature, top_p, top_k, min_p).
+Kilo sends none of its own for local models, so without them the model server's generic defaults were used.
+Add Model fills them in from the model's `generation_config.json` when it can.
+
+**Adding models:** `Add Model.bat` (or ask the Coordinator) looks the model up on Hugging Face, warns you if
+its chat template can't call tools (Kilo can't work without them - home-made and "uncensored" versions often
+can't), turns on picture support only if the model has it, keeps the context within what the model holds,
+and adds the speed settings Qwen 4 was tuned with. Every time a model starts, Start AI runs a quick tool test
+and warns you if it fails.
 
 Qwen 4 35B is a "mixture of experts" model: big in total but only about 3B active at a time, so it runs well
 even though part of it sits in normal RAM. 65,536 tokens of context is the starting point on this PC; if it

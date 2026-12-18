@@ -17,6 +17,7 @@ const fwd = (p) => p.replace(/\\/g, "/")
 for (const d of [HOME + "/settings", HOME + "/system", HOME + "/memory", PROJ, BARE]) fs.mkdirSync(d, { recursive: true })
 fs.cpSync(SRC + "/rules", HOME + "/system/rules", { recursive: true })
 fs.cpSync(SRC + "/templates", HOME + "/system/templates", { recursive: true })
+fs.cpSync(SRC + "/tools", HOME + "/system/tools", { recursive: true })
 fs.writeFileSync(HOME + "/memory/about-me.md", "# About me\n- I like tea\n")
 process.env.MEMORY_SYSTEM_HOME = fwd(HOME)
 
@@ -92,8 +93,11 @@ ok(/T1 is now done/.test(r) && /1 task\(s\) still open/.test(r), "done with evid
 for (let i = 0; i < 3; i++) { await T({ action: "update", id: 2, status: "doing" }); await T({ action: "update", id: 2, status: "todo", note: "checker FAIL" }) }
 r = await T({ action: "update", id: 2, status: "doing" })
 ok(/BLOCKED/.test(r) && /blocked/.test(read(`${P}/tasks.json`)), "a task is blocked after 3 failed tries (no endless loops)")
-text = await sysFor("s1")
-ok(/T2 dark mode/.test(text), "the memory block is refreshed after the task list changes")
+ok(await sysFor("s1") === text, "the memory block stays the same within a chat (keeps the model server's cache valid)")
+r = await T({ action: "add", items: ["T2 Dark mode.", "a print button"] })
+ok(/Added T3\./.test(r) && /Already on the list.*T2/.test(r), "a task that is already open is not added again, even written as 'T2 Dark mode.'")
+r = await T({ action: "start", request: "Make a recipe app with search and dark mode", items: ["recipe search", "dark mode"] })
+ok(/already saved/.test(r) && JSON.parse(read(`${P}/tasks.json`)).items.length === 3, "starting the same request again (after a compaction) adds nothing")
 
 console.log("Memory tool")
 r = await M({ action: "save", kind: "decision", text: "Use plain HTML because the user wants no build step" })
@@ -124,6 +128,60 @@ ok(reps.length === 1 && /PASS - ran it/.test(read(`${P}/reports/${reps[0]}`)), "
 
 await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "researcher", prompt: "look" } }, { output: "Background task started (task_id: abc, state: running)", metadata: { state: "running" } })
 ok((fs.readdirSync(`${P}/reports`)).length === 1, "a 'background task started' placeholder is not saved as a report")
+
+const long = "Line of a very long helper report. ".repeat(400) + "THE END"
+const lo = { output: long }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "build" } }, lo)
+const newest = fs.readdirSync(`${P}/reports`).filter((f) => /builder/.test(f)).pop()
+ok(lo.output.length < 4200 && /THE END/.test(lo.output) && /full report is saved/.test(lo.output), "a long helper report is shortened for the coordinator (start + end kept)")
+ok(read(`${P}/reports/${newest}`).includes(long), "...and saved in full")
+
+console.log("Checked before done")
+await T({ action: "update", id: 3, status: "doing" })
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "print button" } }, { output: "Added the print button." })
+r = await T({ action: "update", id: 3, status: "done", note: "page_check 0 errors" })
+ok(/not marked done/.test(r), "in a bigger job, a builder's work can't be marked done before a checker has run")
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check T3" } }, { output: "FAIL\nRan: ... the button does nothing" })
+r = await T({ action: "update", id: 3, status: "done", note: "tried" })
+ok(/not marked done/.test(r), "...nor after a checker FAIL")
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check T3" } }, { output: "PASS\nRan: clicked print -> dialog opened" })
+r = await T({ action: "update", id: 3, status: "done", note: "checker PASS" })
+ok(/T3 is now done/.test(r), "...but it can after a checker PASS")
+await T({ action: "add", items: ["Export the list to a file"] })
+const t4 = JSON.parse(read(`${P}/tasks.json`)).items.find((i) => /Export the list/.test(i.text || i.title || ""))
+await T({ action: "update", id: t4.id, status: "doing" })
+const bo = { output: "Built the export button.\nUnfinished / uncertain:\n- empty lists export a broken file - noted in NOTES.md as by design." }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "export" } }, bo)
+ok(/warning words/.test(bo.output) && /empty lists export/.test(bo.output) && !/Unfinished \/ uncertain:"/.test(bo.output), "warning words in a builder report are quoted back to the coordinator (headings left out)")
+const co = { output: "PASS\nExported a sample list; empty list gives a broken file (documented as by-design in NOTES.md)." }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check" } }, co)
+ok(/does NOT count as a PASS/.test(co.output), "a checker PASS that excuses a problem as 'by design' is called out")
+r = await T({ action: "update", id: t4.id, status: "done", note: "checker PASS" })
+ok(/not marked done/.test(r), "...and does not let the task be marked done")
+const clean = { output: "PASS\nRan: node test.mjs -> ALL PASSED; export opened in a text editor, 3 rows" }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check" } }, clean)
+ok(!/warning words/.test(clean.output), "a clean report gets no warning")
+const ne = { output: "Notes: No edit/write tools existed in this environment, so files were written via PowerShell here-strings." }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "x" } }, ne)
+ok(/setup fault/.test(ne.output) && /Install or Repair/.test(ne.output), "a builder without an edit tool is flagged as a setup fault for the coordinator")
+
+console.log("Browsers only through page_check")
+const before = (command) => h["tool.execute.before"]({ tool: "bash", sessionID: "kid", callID: "c" }, { args: { command } }).then(() => "", (e) => String(e.message))
+ok(/Blocked/.test(await before('& "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" --headless=new --remote-debugging-port=9222 file:///x.html')), "starting headless Edge directly is blocked")
+ok(/Blocked/.test(await before("Stop-Process -Name msedge -Force")), "closing all Edge windows by name is blocked")
+ok(/Blocked/.test(await before("taskkill /F /IM chrome.exe")), "taskkill of all Chrome windows is blocked")
+fs.writeFileSync(PROJ + "/cdp.mjs", 'spawn("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", ["--remote-debugging-port=9222"])')
+ok(/Blocked/.test(await before("node cdp.mjs")), "a hand-made script that starts a browser is blocked")
+ok(await before("node --check app.js") === "", "a syntax check is allowed")
+ok(await before('Select-String -Pattern "msedge" -Path notes.txt') === "", "searching text for the word msedge is allowed")
+ok(await before(`node "${HOME}/system/tools/page-check.mjs" x.html`) === "", "the page checker itself is allowed")
+ok(!!(h.tool && h.tool.page_check), "the page_check tool is available")
+const browser = ["/opt/pw-browsers/chromium", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((b) => fs.existsSync(b))
+if (browser) {
+  fs.writeFileSync(PROJ + "/page.html", "<!doctype html><script>window.ready = true; console.error('oops'); setTimeout(() => missingFn(), 50)</script>")
+  const pc = await h.tool.page_check.execute({ target: "page.html", wait: 1, checks: ["window.ready"] }, { sessionID: "s1" })
+  ok(/uncaught errors: 1/.test(pc) && /missingFn/.test(pc) && /oops/.test(pc) && /window.ready => true/.test(pc) && /browser: closed/.test(pc), "page_check reports page errors and its checks, and closes the browser")
+} else console.log("  SKIP  page_check run (no Edge/Chrome on this computer)")
 
 console.log("Journal and nudges")
 await say("s1", "coordinator", "add a title")
@@ -162,7 +220,9 @@ ok(ctx.nudges.length === 1, "no nudge after the AI asked the user a question")
 console.log("Compaction")
 await say("s1", "coordinator", "do more work")
 for (let i = 0; i < 3; i++) await h["tool.execute.after"]({ sessionID: "s1", tool: "read", args: {} }, { output: "x" })
-await h["experimental.session.compacting"]({ sessionID: "s1" }, { context: [] })
+const comp = { context: [] }
+await h["experimental.session.compacting"]({ sessionID: "s1" }, comp)
+ok(/## Goal/.test(comp.prompt || "") && /words/.test(comp.prompt || ""), "compaction uses our short summary format instead of Kilo's long one")
 await reply("s1", "## Goal\nBuild the recipe app and then some more so that it is long enough to count as a real summary.")
 await h.event({ event: { type: "session.compacted", properties: { sessionID: "s1" } } })
 ok(/Build the recipe app/.test(read(`${P}/handoff.md`)), "the compaction summary is saved automatically")

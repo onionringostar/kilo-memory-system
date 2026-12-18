@@ -26,28 +26,63 @@ function Find-Unsloth($cfg) {
     return $null
 }
 
-# Writes kilo.json: the Unsloth server, every model from models.json, which model is active,
-# and which agent opens by default (coordinator for "team" models, solo for "simple" ones).
-function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [string]$serverModelId) {
+# Where NInfer is installed (only needed for models with "engine": "ninfer").
+function Find-NInfer($m) {
+    $try = @()
+    if ($m -and $m.folder) { $try += $m.folder }
+    $saved = Join-Path $script:Root "settings\ninfer-path.txt"
+    if (Test-Path $saved) { $try += ([IO.File]::ReadAllText($saved)).Trim() }
+    foreach ($d in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue).Root) {
+        $try += [IO.Path]::Combine($d, "Programs\NInfer"), [IO.Path]::Combine($d, "NInfer")
+    }
+    foreach ($p in $try) { if ($p -and [IO.File]::Exists([IO.Path]::Combine($p, "ninfer-serve.exe"))) { return $p } }
+    return $null
+}
+function Get-Engine($m) { if ($m.engine) { return ([string]$m.engine).ToLower() } return "unsloth" }
+function Get-ModelId($m) {
+    if ((Get-Engine $m) -eq "ninfer") { if ($m.model_id) { return $m.model_id } return "qwen3.8-27b" }
+    return $m.repo
+}
+
+# Writes kilo.json: the model servers (Unsloth, and NInfer if a model uses it), every model from
+# models.json, which model is active, and which agent opens by default (coordinator for "team"
+# models, solo for "simple" ones). $activeVision: what the running server says (overrides models.json).
+function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [string]$serverModelId, $activeVision = $null) {
     $port = if ($cfg.server.port) { [int]$cfg.server.port } else { 8888 }
     $keyFile = (Join-Path $script:Root "settings\unsloth-api-key.txt") -replace '\\', '/'
-    $models = [ordered]@{}
+    $lists = @{ unsloth = [ordered]@{}; ninfer = [ordered]@{} }
+    $ninferPort = 8080
     foreach ($p in $cfg.models.PSObject.Properties) {
         $m = $p.Value
-        $id = $m.repo
+        $engine = Get-Engine $m
+        if (-not $lists.ContainsKey($engine)) { continue }
+        $id = Get-ModelId $m
         if ($p.Name -eq $activeName -and $serverModelId) { $id = $serverModelId }
+        if ($engine -eq "ninfer" -and $m.port) { if ($p.Name -eq $activeName -or $ninferPort -eq 8080) { $ninferPort = [int]$m.port } }
         $ctx = [int]$m.context
         if ($p.Name -eq $activeName -and $activeContext -gt 0) { $ctx = $activeContext }
         if ($ctx -lt 8192) { $ctx = 32768 }
-        $inputs = @("text"); if ($m.vision) { $inputs += "image" }
-        $models[$id] = [ordered]@{
-            name = "$($m.label) (Unsloth)"; tool_call = $true; reasoning = $true; attachment = [bool]$m.vision
+        $vision = [bool]$m.vision
+        if ($p.Name -eq $activeName -and $null -ne $activeVision) { $vision = [bool]$activeVision }
+        $thinks = $true; if ($null -ne $m.thinking) { $thinks = [bool]$m.thinking }
+        $inputs = @("text"); if ($vision) { $inputs += "image" }
+        $tag = if ($engine -eq "ninfer") { "NInfer" } else { "Unsloth" }
+        $lists[$engine][$id] = [ordered]@{
+            name = "$($m.label) ($tag)"; tool_call = $true; reasoning = $thinks; attachment = $vision
             modalities = [ordered]@{ input = $inputs; output = @("text") }
             limit = [ordered]@{ context = $ctx; output = [Math]::Min(16384, [int]($ctx / 4)) }
         }
+        # The model maker's recommended sampling settings (temperature, top_p, top_k, ...). Kilo sends
+        # none of its own for these models, so without this the server's generic defaults are used.
+        if ($m.sampling) {
+            $opts = [ordered]@{}
+            foreach ($sp in $m.sampling.PSObject.Properties) { if ($sp.Name -notlike "_*") { $opts[$sp.Name] = $sp.Value } }
+            if ($opts.Count -gt 0) { $lists[$engine][$id].options = $opts }
+        }
     }
     $active = $cfg.models.$activeName
-    $activeId = if ($serverModelId) { $serverModelId } else { $active.repo }
+    $activeEngine = Get-Engine $active
+    $activeId = if ($serverModelId) { $serverModelId } else { Get-ModelId $active }
     $agent = if ($active.mode -eq "simple") { "solo" } else { "coordinator" }
     $rootFwd = $script:Root -replace '\\', '/'
     # Kilo Desktop always starts new chats with its built-in "code" agent, so "code" is made to behave
@@ -58,8 +93,10 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
             prompt = "{file:$rootFwd/system/agents/coordinator.md}"
             steps = 60
             permission = [ordered]@{
-                edit = "deny"; notebook_edit = "deny"
-                bash = [ordered]@{ "*" = "deny"; "git status*" = "allow"; "git log*" = "allow"; "git diff*" = "allow"; "dir*" = "allow"; "ls*" = "allow"; "Get-ChildItem*" = "allow"; "type *" = "allow"; "Get-Content*" = "allow"; "Sort-Object*" = "allow"; "Select-Object*" = "allow"; "Where-Object*" = "allow"; "Format-Table*" = "allow"; "Format-List*" = "allow"; "Measure-Object*" = "allow"; "findstr*" = "allow" }
+                # NOT a plain "deny": Kilo copies a plain edit deny onto every helper, which took the builders edit tool away.
+                # "Deny all except a file that never exists" keeps the coordinator read-only without that side effect.
+                edit = [ordered]@{ "*" = "deny"; "*.coordinator-never-writes" = "allow" }
+                bash = [ordered]@{ "*" = "deny"; "git status*" = "allow"; "git log*" = "allow"; "git diff*" = "allow"; "dir*" = "allow"; "ls*" = "allow"; "Get-ChildItem*" = "allow"; "type *" = "allow"; "Get-Content*" = "allow"; "Sort-Object*" = "allow"; "Select-Object*" = "allow"; "Where-Object*" = "allow"; "Format-Table*" = "allow"; "Format-List*" = "allow"; "Measure-Object*" = "allow"; "findstr*" = "allow"; "Select-String*" = "allow"; "Get-FileHash*" = "allow"; "Test-Path*" = "allow"; "git show*" = "allow"; "node --check*" = "allow"; "python -m py_compile*" = "allow"; "py -m py_compile*" = "allow" }
                 task = [ordered]@{ "*" = "deny"; researcher = "allow"; builder = "allow"; checker = "allow" }
             }
         }
@@ -73,23 +110,31 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
     }
     $config = [ordered]@{
         '$schema' = "https://app.kilo.ai/config.json"
-        model = "unsloth/$activeId"
-        small_model = "unsloth/$activeId"
+        model = "$activeEngine/$activeId"
+        small_model = "$activeEngine/$activeId"
         default_agent = $agent
         agent = [ordered]@{ code = $codeAgent }
-        provider = [ordered]@{
-            unsloth = [ordered]@{
-                name = "Unsloth"; npm = "@ai-sdk/openai-compatible"
-                options = [ordered]@{ baseURL = "http://127.0.0.1:$port/v1"; apiKey = "{file:$keyFile}"; timeout = 900000 }
-                models = $models
-            }
+        provider = [ordered]@{}
+    }
+    if ($lists.unsloth.Count -gt 0) {
+        $config.provider.unsloth = [ordered]@{
+            name = "Unsloth"; npm = "@ai-sdk/openai-compatible"
+            options = [ordered]@{ baseURL = "http://127.0.0.1:$port/v1"; apiKey = "{file:$keyFile}"; timeout = 900000 }
+            models = $lists.unsloth
+        }
+    }
+    if ($lists.ninfer.Count -gt 0) {
+        $config.provider.ninfer = [ordered]@{
+            name = "NInfer"; npm = "@ai-sdk/openai-compatible"
+            options = [ordered]@{ baseURL = "http://127.0.0.1:$ninferPort/v1"; apiKey = "none"; timeout = 900000 }
+            models = $lists.ninfer
         }
     }
     New-Item -ItemType Directory -Force -Path $script:KiloDir | Out-Null
     $target = Join-Path $script:KiloDir "kilo.json"
     if (Test-Path $target) { Copy-Item $target "$target.old" -Force }
     [IO.File]::WriteAllText($target, ($config | ConvertTo-Json -Depth 10), $script:Utf8)
-    $ctxNow = $models[$activeId].limit.context
+    $ctxNow = $lists[$activeEngine][$activeId].limit.context
     [IO.File]::WriteAllText((Join-Path $script:Root "settings\model-context.txt"), "$ctxNow", $script:Utf8)
     return $agent
 }

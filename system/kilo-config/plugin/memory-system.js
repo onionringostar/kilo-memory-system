@@ -16,6 +16,9 @@
 //      short journal entry. Nothing depends on the AI remembering to write things down.
 //   4. When a chat gets long and Kilo squeezes it, the summary is saved and the AI carries on.
 //   5. Optional: a private GitHub backup of the memory folder only (never your projects).
+//   6. Keeps work fast: a "page_check" tool that opens a web page in a hidden browser and always
+//      closes it, blocks starting/killing browsers any other way, keeps helper reports and the
+//      chat summaries short, and stops duplicate tasks.
 // =====================================================================================
 import fs from "node:fs"
 import path from "node:path"
@@ -28,6 +31,7 @@ const MEM = HOME + "/memory"
 const PROJECTS = MEM + "/projects"
 const SETTINGS = HOME + "/settings"
 const LOG = HOME + "/system/plugin-log.txt"
+const PAGE_CHECK = HOME + "/system/tools/page-check.mjs"
 
 // How much of each memory file goes into the AI's instructions (characters).
 const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries: 2, lines: 6, helperProject: 1200, request: 2000 }
@@ -36,6 +40,14 @@ const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
+const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
+const NO_EDIT_RE = /NO EDIT TOOL|no (edit|write|edit\/write) tools? (existed|available|was available)|without (an |the )?edit tool/i
+// Words in a helper's report that mean "something is not really right" (found 2026-12-17: a builder called
+// a visible fault "by design", the checker repeated "documented as by-design", and the coordinator marked
+// it done). Excuses turn a checker PASS into "not checked"; the rest are warnings.
+const EXCUSE_RE = /\bby[ -]design\b|\bdocumented as\b|\b(?:is|are|was) intended\b|\bintentional(?:ly)?\b|\bacceptable (?:overlap|gap|limitation|approximation)/i
+const WARN_RE = /\bby[ -]design\b|\bdocumented as\b|\bintentional(?:ly)?\b|\bnot (?:yet )?(?:checked|verified|tested|run)\b|\bskipped\b|\bexcluded\b|\bapproximat(?:e|ed|ion)\b|\bfake\b|\bplaceholder\b|\bstub(?:bed)?\b|\bworkaround\b|\bsimplified\b|\bno longer (?:touch|reach|mesh|connect)\w*|\bmaximum steps\b|\bran out of steps\b|\bassum(?:e|ed|ption)\b|\buncertain\b|\bcould not\b|\bdid not (?:check|run|test|verify)\b/gi
+const TASK_RESULT_MAX = 4000   // characters of a helper's report the coordinator sees (the full report is saved)
 
 // ------------------------------------------------------------------ small helpers
 function log(msg) {
@@ -156,6 +168,10 @@ function renderTasks(p, t, full) {
   return out.join("\n").trim()
 }
 function openTasks(p) { return loadTasks(p).items.filter((i) => i.status === "todo" || i.status === "doing") }
+// "T3 Shops", "shops." and "Shops" are the same task: compare without numbers, punctuation and case.
+function taskKey(s) {
+  return String(s || "").toLowerCase().replace(/^\s*(t\d+|task\s*\d+|\d+)\s*[:.)\-\u2013]?\s*/, "").replace(/[^a-z0-9]+/g, " ").trim()
+}
 
 // ------------------------------------------------------------------ memory files (written by the plugin, not by hand-editing)
 const SECTION = { goal: "Goal", status: "Current status", next: "Next steps", fact: "Facts" }
@@ -355,6 +371,31 @@ function shrinkMessages(messages, systemChars) {
   return trimmed
 }
 
+// ------------------------------------------------------------------ browsers: only through page_check
+// A hidden browser drawing 3D in software took 90% of the CPU (which the AI model needs) and was
+// left running; "Stop-Process -Name msedge" would also close the user's own browser windows.
+const BROWSER = "(msedge|chrome|chromium|brave|firefox)(\\.exe)?"
+function browserMisuse(cmd, cwd) {
+  const c = String(cmd || "")
+  if (/page-check\.mjs/i.test(c)) return ""
+  if (new RegExp(`\\b(stop-process|spps|kill|pkill|killall)\\b[^|;&\\n]*\\b${BROWSER}\\b`, "i").test(c) ||
+      new RegExp(`taskkill\\b[^|;&\\n]*/im\\s+["']?${BROWSER}`, "i").test(c) ||
+      new RegExp(`get-process\\b[^|\\n]*\\b${BROWSER}\\b[^|\\n]*\\|\\s*(stop-process|kill|spps)`, "i").test(c))
+    return "Never close browsers by name - that also closes the user's own browser windows."
+  if (/--headless|--remote-debugging-port|--dump-dom|--virtual-time-budget/i.test(c) ||
+      new RegExp(`(^|[&;|(]\\s*|[\\\\/])${BROWSER}["']?\\s+["']?(-|[a-z]+://|file:|[a-z]:[\\\\/])`, "im").test(c) ||
+      new RegExp(`(\\bstart-process|(^|[&;|]\\s*)start)\\s+[^|;\\n]*\\b${BROWSER}\\b`, "im").test(c))
+    return "Starting Edge/Chrome directly is not allowed (it slowed the whole computer down and was left running)."
+  // a script that starts a browser itself (e.g. a hand-made DevTools driver)
+  const m = c.match(/\bnode(?:\.exe)?["']?\s+(?:"([^"]+\.m?js)"|'([^']+\.m?js)'|([^\s"']+\.m?js))/i)
+  if (m) {
+    const name = m[1] || m[2] || m[3]
+    const f = path.isAbsolute(name) ? name : path.join(cwd || ".", name)
+    if (/msedge|chrome\.exe|remote-debugging-port|--headless/i.test(read(f))) return "This script starts a browser itself, which is not allowed."
+  }
+  return ""
+}
+
 // ------------------------------------------------------------------ what the AI is told
 function memoryBlock(p, forHelper) {
   if (forHelper) {
@@ -453,13 +494,16 @@ const server = async (ctx) => {
 
   function saveReport(agent, brief, result) {
     const name = `${stamp().replace(/[: ]/g, "-")}-${(agent || "helper").replace(/[^a-z0-9-]/gi, "")}.md`
-    write(`${project.reports}/${name}`, `# ${agent} report - ${stamp()}\n\n## Brief\n${(brief || "").trim()}\n\n## Report\n${(result || "").trim()}\n`)
+    let file = `${project.reports}/${name}`
+    for (let n = 2; fs.existsSync(file); n++) file = `${project.reports}/${name.replace(/\.md$/, `-${n}.md`)}`   // two in one minute
+    write(file, `# ${agent} report - ${stamp()}\n\n## Brief\n${(brief || "").trim()}\n\n## Report\n${(result || "").trim()}\n`)
     // keep the folder tidy: only the newest 60 reports stay
     try {
       const all = fs.readdirSync(project.reports).filter((f) => f.endsWith(".md")).sort()
       for (const f of all.slice(0, Math.max(0, all.length - 60))) fs.renameSync(`${project.reports}/${f}`, `${project.reports}/../reports-old-${f}`)
     } catch {}
     touchMemory()
+    return file
   }
 
   // The local model sometimes stops after saying what it will do, or right after a compaction.
@@ -556,6 +600,17 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       if (n) log(`chat was getting too big for the model: shortened ${n} older tool result(s) for this request`)
     }),
 
+    // Not wrapped in safe(): throwing here is how a command is refused (the AI sees the message).
+    "tool.execute.before": async (input, output) => {
+      const a = output && output.args
+      if (!a || typeof a.command !== "string") return
+      const why = browserMisuse(a.command, dir)
+      if (why) {
+        log(`blocked a command: ${oneLine(a.command, 200)}`)
+        throw new Error(`Blocked by the Memory System: ${why} To check a web page, use the page_check tool (one run per fix; it closes its browser itself). How a page LOOKS is for the user to judge: ask them to open it.`)
+      }
+    },
+
     "tool.execute.after": safe("tool.execute.after", async (input, output) => {
       if (input.tool !== "task" && output && typeof output.output === "string" && output.output.length > MAX_ONE_TOOL_OUTPUT) {
         output.output = output.output.slice(0, MAX_ONE_TOOL_OUTPUT) +
@@ -575,7 +630,23 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         if (running) {                                   // a placeholder, not the real result: don't save it as a report
           if (input.sessionID && sessions.has(input.sessionID)) S(input.sessionID).waitingBg = Date.now()
           log("a helper was started in the background (the real result will not be saved as a report)")
-        } else saveReport(agent, input.args.prompt || input.args.description || "", out)
+        } else {
+          const file = saveReport(agent, input.args.prompt || input.args.description || "", out)
+          noteHelperOnTask(agent, out)
+          if (agent === "builder" && NO_EDIT_RE.test(out) && output && typeof output.output === "string") {
+            log("SETUP FAULT: a builder reported it had no edit/write tool")
+            output.output += "\n\n[Memory System: this builder had NO edit tool - that is a setup fault, not a code problem. " +
+              "Stop and tell the user: \"The helpers can't edit files - run Install or Repair.bat, then try again.\" Do not send more builders.]"
+          }
+          // Long reports fill the coordinator's chat and cause compactions: it sees the start and the end.
+          if (output && typeof output.output === "string" && out.length > TASK_RESULT_MAX) {
+            output.output = out.slice(0, TASK_RESULT_MAX - 900) +
+              `\n...[the middle of this report was left out to keep the chat small - the full report is saved in ${win(file)}; read it only if you need it]...\n` +
+              out.slice(-700)
+          }
+          const warn = (agent === "builder" || agent === "checker") ? reportWarnings(agent, out) : ""
+          if (warn && output && typeof output.output === "string") { output.output += warn; log(`warning words in a ${agent} report`) }
+        }
       }
       if (!EDIT_TOOLS.has(input.tool)) return
       const a = input.args || {}
@@ -597,7 +668,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       const s = S(input.sessionID)
       s.compacting = true
       s.summary = ""
-      output.context.push(read(HOME + "/system/rules/compaction.md"))
+      // Replace Kilo's long built-in summary format ("Objective / Work State / Next Move / Relevant Files"):
+      // it is shown in the chat every time and filled the window again. Ours is short.
+      const rules = read(HOME + "/system/rules/compaction.md")
+      if (rules) output.prompt = rules
     }),
 
     event: safe("event", async ({ event }) => {
@@ -658,10 +732,50 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     }),
   }
 
+  // ---- warning words in a helper's report: quoted back to the coordinator so a small model can't skim past them
+  function reportWarnings(agent, report) {
+    const text = String(report || "")
+    const found = []
+    for (const m of text.matchAll(WARN_RE)) {
+      const at = m.index || 0
+      const line = text.slice(Math.max(0, text.lastIndexOf("\n", at) + 1), (text.indexOf("\n", at) + 1 || text.length + 1) - 1).trim()
+      const q = oneLine(line, 180)
+      if (/^[#*\s-]*[\w /]{0,30}:?\**$/.test(q)) continue          // just a heading such as "Unfinished / uncertain:"
+      if (q && !found.includes(q)) found.push(q)
+      if (found.length >= 5) break
+    }
+    if (!found.length) return ""
+    const excuse = agent === "checker" && /\bPASS\b/.test(text) && EXCUSE_RE.test(text)
+    return "\n\n[Memory System - warning words in this report. Read each one against the user's words:\n" +
+      found.map((q) => "  - \"" + q + "\"").join("\n") + "\n" +
+      (excuse
+        ? "This checker PASS excuses a problem (\"by design\" / \"intended\"), so it does NOT count as a PASS. The user's words decide what is right, " +
+          "not the builder's notes. Send a builder to fix it (with these lines as PROBLEMS TO FIX) or, if it truly is what the user asked for, send the checker again and say why.]"
+        : "Each one is either a real gap (send the builder back, or add a task) or harmless (say why in one line). Never accept \"by design\" for something the user's words rule out.]")
+  }
+
+  // ---- which helper last touched the task that is in progress (for the "checked before done" rule)
+  function noteHelperOnTask(agent, report) {
+    if (agent !== "builder" && agent !== "checker") return
+    const t = loadTasks(project)
+    const doing = t.items.filter((i) => i.status === "doing")
+    if (!doing.length) return
+    let verdict = (String(report || "").match(/\b(PASS|FAIL)\b/) || [])[1] || ""
+    if (agent === "checker" && verdict === "PASS" && EXCUSE_RE.test(String(report || ""))) verdict = "EXCUSED"
+    for (const item of doing) {
+      if (agent === "builder") { item.built = (item.built || 0) + 1; item.checked = false }
+      else item.checked = verdict === "PASS"
+    }
+    saveTasks(project, t)
+  }
+
   // ---- tool definitions
   function makeTools(tool, p, touched) {
     const z = tool.schema
-    const refresh = (ctxT) => { if (ctxT && ctxT.sessionID && sessions.has(ctxT.sessionID)) S(ctxT.sessionID).snapshot = "" }
+    // The memory block in the system prompt is NOT rebuilt when tasks or memory change mid-chat: the tool's
+    // own answer already shows the new state, and changing the system prompt makes the model server re-read
+    // the whole chat (tens of thousands of tokens) on the next step. It is rebuilt after a compaction.
+    const refresh = (_ctxT) => {}
     return {
       tasks: tool({
         description: "The project's persistent task list (survives closing the chat, compaction and model switches). " +
@@ -680,18 +794,25 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           const t = loadTasks(p)
           let msg = ""
           if (args.action === "start") {
+            // The same request started again (after a compaction or "resume"): keep the list as it is.
+            if (args.request && t.items.length && taskKey(args.request) === taskKey(t.request)) {
+              return "This request is already saved with its tasks - nothing was added. Carry on with the open tasks.\n\n" + renderTasks(p, t, false)
+            }
             const open = t.items.filter((i) => i.status !== "done")
             if (open.length && args.request) msg += `Note: ${open.length} earlier task(s) were still open and are kept.\n`
             if (args.request) { t.request = args.request.trim(); t.requestAt = stamp() }
           }
           if (args.action === "start" || args.action === "add") {
-            const added = []
+            const added = [], skipped = []
             for (const text of (args.items || []).map((x) => String(x).trim()).filter(Boolean)) {
-              if (t.items.some((i) => i.status !== "done" && i.text.toLowerCase() === text.toLowerCase())) continue
+              const k = taskKey(text)
+              const twin = t.items.find((i) => i.status !== "done" && taskKey(i.text) === k)
+              if (twin || !k) { if (twin) skipped.push("T" + twin.id); continue }
               const item = { id: t.next++, text: oneLine(text, 300), status: "todo", attempts: 0, note: "", at: stamp() }
               t.items.push(item); added.push("T" + item.id)
             }
             msg += added.length ? `Added ${added.join(", ")}.` : "No new tasks added."
+            if (skipped.length) msg += ` Already on the list (not added again): ${skipped.join(", ")}.`
           } else if (args.action === "update") {
             const item = t.items.find((i) => i.id === Number(args.id))
             if (!item) return `There is no task T${args.id}. Use action "show" to see the list.`
@@ -707,6 +828,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               }
             }
             if (args.status === "done" && !(args.note || "").trim()) return "To mark a task done, add a note with the evidence (for example: 'checker PASS - ran the program, the button works')."
+            // A part of a bigger job that a builder changed needs a checker PASS after the last change.
+            if (args.status === "done" && t.items.length >= CHECKED_JOB_SIZE && item.built && !item.checked) {
+              return `T${item.id} was changed by a builder but no checker PASS came after the last change, so it is not marked done. ` +
+                "Send the checker first (load the verify skill): the user's words for this task, its acceptance checks, the files and the check commands."
+            }
             item.status = args.status
             if (args.note !== undefined) item.note = oneLine(args.note, 300)
             item.at = stamp()
@@ -770,6 +896,33 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           else return "Give a kind: me, goal, status, next, decision, lesson or fact."
           refresh(ctxT); touched()
           return `Saved to ${where}.`
+        },
+      }),
+
+      page_check: tool({
+        description: "Open a web page (an .html file or a URL) in a hidden browser and report: did it load, uncaught errors, console errors, " +
+          "failed downloads, and the results of your JavaScript checks. The browser is always closed afterwards. This is the ONLY way to run a " +
+          "browser. Use it at most once per fix, after the syntax check passes. It cannot tell how the page looks: that is for the user to judge.",
+        args: {
+          target: z.string().describe("full path of the .html file, or a URL"),
+          wait: z.number().optional().describe("seconds to let the page run after loading (default 10)"),
+          until: z.string().optional().describe("instead of wait: JavaScript that becomes true when the page is ready, e.g. window.ready === true"),
+          checks: z.array(z.string()).optional().describe("JavaScript expressions to evaluate at the end, e.g. document.querySelectorAll('.card').length"),
+          screenshot: z.string().optional().describe("path for a .png - only if someone will really look at it"),
+        },
+        async execute(args) {
+          let target = String(args.target || "").trim()
+          if (!target) return "Give the target: a file path or a URL."
+          if (!/^[a-z][a-z0-9+.-]*:/i.test(target) || /^[a-z]:[\\/]/i.test(target)) target = path.resolve(dir, target)
+          const a = [PAGE_CHECK, target]
+          if (args.until) a.push("--until", String(args.until))
+          else if (args.wait !== undefined) a.push("--wait", String(Math.max(0, Math.min(60, Number(args.wait) || 0))))
+          for (const e of args.checks || []) a.push("--eval", String(e))
+          if (args.screenshot) a.push("--shot", path.resolve(dir, String(args.screenshot)))
+          log(`page_check ${win(target)}`)
+          let r = await run("node", a, dir, 150000)
+          if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, 150000)
+          return r.out || ("The page check could not run: " + oneLine(r.err, 500))
         },
       }),
     }
