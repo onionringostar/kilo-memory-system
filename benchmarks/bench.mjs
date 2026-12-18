@@ -332,14 +332,17 @@ function kiloStats(dir) {
     const helperCount = {}
     for (const h of helpers) helperCount[h.agent || "?"] = (helperCount[h.agent || "?"] || 0) + 1
     const marks = all.map(() => "?").join(",")
-    const msgs = db.prepare(`select session_id, time_created, data from message where session_id in (${marks}) order by time_created`).all(...all.map(s => s.id))
+    const msgs = db.prepare(`select id, session_id, time_created, data from message where session_id in (${marks}) order by time_created`).all(...all.map(s => s.id))
     const parts = db.prepare(`select session_id, time_created, data from part where session_id in (${marks}) order by time_created`).all(...all.map(s => s.id))
 
     const rootIds = new Set(roots.map(r => r.id))
     let userMsgs = 0, first = null, last = 0
     for (const m of msgs) {
       const d = JSON.parse(m.data)
-      if (d.role === "user" && rootIds.has(m.session_id)) { userMsgs++; if (first == null) first = m.time_created }
+      // a real user message has typed text (Kilo's own "Continue if you have next steps" and compaction markers are synthetic)
+      const typed = d.role === "user" && rootIds.has(m.session_id) &&
+        db.prepare("select data from part where message_id = ?").all(m.id).some(r => { const x = JSON.parse(r.data); return x.type === "text" && !x.synthetic && (x.text || "").trim() })
+      if (typed) { userMsgs++; if (first == null) first = m.time_created }
       if (d.role === "assistant" && d.time?.completed) last = Math.max(last, d.time.completed)
     }
     const tools = {}, edited = {}
