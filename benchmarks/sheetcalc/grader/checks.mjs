@@ -211,6 +211,7 @@ export const CHECKS = [
   }),
   F("e-ref-basic", 5, "references outside A1:Z999 (without functions)", ({ Sheet }) => {
     eq(formula(Sheet, "=A0"), "#REF!", "A0"); eq(formula(Sheet, "=B1000*2"), "#REF!", "B1000")
+    eq(formula(Sheet, "=AA1"), "#REF!", "AA1 (column past Z)")
   }),
   F("e-spread", 5, "errors spread, first from the left wins", ({ Sheet }) => {
     const c = { A1: "=1/0", A2: "pear", A3: "=A2*1" }
