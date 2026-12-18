@@ -128,3 +128,29 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
 - `--parallel 2 --cache-ram 4096`: coordinator + one helper stay cached; repeating an 11k-token prompt takes 0.2-0.6 s instead of ~21 s.
 - `--moe-cache-mib 0`: the expert cache would be 60-90% faster (72-107 t/s) but drops free RAM to 0.5-2.7 GB with commit near the limit. Off = 38-59 t/s with ~4.8 GB RAM free. Revisit with more RAM.
 - Never start the model or Kilo as a child of the Claude app: an app update closes them.
+
+## After benchmark run 2 (2026-12-18, benchmarks/sheetcalc: 100/100 in 81 min, 8 builders + 7 checkers)
+- The read tool shows lines as `N: text`. Content that itself starts with "1: " (a required "1: DONE" format)
+  was taken for line numbers: briefs lost the numbers, builders "verified" by eye, ~10 min of rework in both
+  runs. Builder/checker/solo/verify/write-brief now say the prefix is not in the file, check exact text with
+  `Get-Content -Raw`, and put required text in a fenced block.
+- Plugin: a builder whose only edits were .md/.txt files (notes, reports) no longer cancels an earlier checker
+  PASS (per-helper edits are tracked by the helper chat id in the task result, `<task id="ses_...">`).
+- Checker: tests or graders found in the folder are evidence, not the spec ("no test covers that" is no PASS).
+- Coordinator: small related tasks on the same few files go to one builder + one checker (run 1 did that:
+  45 min; run 2 did one pair per item: 81 min). Says so when the folder doesn't match the user's description,
+  and leaves graders/answer keys alone.
+- Windows probe tips for helpers: pipe scripts into `node --input-type=module -` (PowerShell strips quotes
+  from `node -e`), import with pathToFileURL (spaces), write data files with `[IO.File]::WriteAllText`
+  (Set-Content -Encoding UTF8 adds a BOM).
+- Benchmarks: `benchmarks/README.md`.
+
+## After benchmark run 3 (2026-12-18: 100/100 in 49 min, 4 builders + 1 checker, but 3 helpers compacted)
+- Kilo sends the model's earlier thinking back with every request (a step with 4,096 thinking tokens made the
+  next request 4,190 tokens bigger). Thinking was the largest part of each helper's chat (~70-80k characters).
+- Plugin: before each request, thinking from older steps is dropped (oldest first, the newest 2 steps keep it)
+  once the chat nears Kilo's compaction point (70%); the target is now 62% of the window instead of
+  "window minus output reserve". The cut point is remembered per chat and only moves forward, so the
+  model server's prompt cache stays valid; it resets after a compaction.
+- A single tool output over 16,000 characters keeps its start AND end (test summaries are at the end).
+- Builder/checker: short command output (`| Select-Object -Last 20`), read only the lines needed.

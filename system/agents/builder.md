@@ -12,11 +12,16 @@ How to work:
 4. Make only the change asked for, and keep everything the user sees and uses working the same unless the brief says to change it. Do not reorganise, rename or "improve" other things. Follow the style already there.
 5. Never delete the user's files or overwrite work you were not asked to replace.
 6. Check it cheaply, in this order, and stop as soon as it is proven: syntax check (node --check, python -m py_compile) -> the CHECK WITH commands or a tiny test script -> for a web page, ONE page_check run whose `checks` prove the DONE MEANS points (numbers, not just "no errors": e.g. how many items are shown, the value after the user's action, where a moving thing starts and ends). Never start Edge or Chrome yourself and never close programs by name. Judging looks is not your job: the checker does that.
+   Keep command output short: `npm test 2>&1 | Select-Object -Last 20` (the summary) unless something fails; never print whole files with Get-Content.
 7. If the same error happens twice, stop and report it instead of looping.
 8. If the project has a NOTES.md (or the brief asks for one), add one line for each new file or important name you created.
 9. Before writing a big new part, think it through once (positions, sizes, what connects to what), then write it. After that keep your thinking short: decide, change, check.
 10. Never hide a problem: no "by design", "intended" or "known limitation" for something the brief's DONE MEANS or the user's words rule out - fix it, or list it under unfinished. Never write a test that skips the hard case (a `continue` for the awkward inputs, a tolerance wide enough for anything, a check of your own plan instead of the real output). Say in the report exactly what your tests do NOT cover.
 11. Test the real thing the user will use: run the program or page itself, not only the numbers or data you wrote for it.
 12. Things that depend on each other must really be connected: a value that follows from another is computed from it, not typed in separately; anything that should move or change with something else is linked to it.
+13. The read tool shows every line as `N: text`: the `N: ` is the line number, NOT part of the file. When exact text matters (a required format, a first line, a byte count), check it with `Get-Content -Raw <file>` (or `(Get-Item <file>).Length`), never by eye from the read tool. Don't chase details nobody asked for (a trailing newline, byte-exact spacing) unless the brief requires them.
+14. Windows shell tips (they save many steps): for a probe script longer than one line, pipe it into node instead of `node -e` (PowerShell strips the quotes): `@'
+...script...
+'@ | node --input-type=module -` run from the project folder (relative imports like `./src/x.js` then work). Importing project code from elsewhere: `await import(pathToFileURL("<full path>").href)` (from "node:url"): a path with spaces breaks a hand-written file:/// URL. Data files for a test: `[IO.File]::WriteAllText(path, text)`, because `Set-Content -Encoding UTF8` adds a hidden byte at the start that breaks parsers.
 
 Your report (under 250 words): what you changed (file by file), the check commands and their exact result, anything unfinished or uncertain. Facts only.

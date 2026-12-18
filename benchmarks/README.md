@@ -1,0 +1,63 @@
+# Benchmarks
+
+Fixed tests that measure how well the Memory System (Kilo + the coordinator + a local model) does a
+real programming job. They are for tuning the **system** (prompts, rules, tools, model settings),
+never something the system is taught about: nothing from a benchmark goes into agents, skills or rules.
+
+## How to run one (about 30-90 minutes, mostly waiting)
+
+1. Start the model as usual ("Start AI.bat") and wait until Kilo is open.
+2. In this folder, double-click **New Run.bat**.
+   It makes a fresh project folder next to the Memory System folder, called
+   `Bench sheetcalc <date> <time>`, and copies the task text to your clipboard.
+3. In Kilo, open **that new folder** (New Run opens it in Explorer so you can see it), **not** the
+   benchmarks folder, and start a **new chat** (the Coordinator, as usual).
+   Press Ctrl+V to paste the task, then Enter. The task's first line names the folder, so the
+   AI can tell if it was opened in the wrong place.
+4. Leave it alone. If it asks you something, reply only `please decide yourself`.
+   If it stops before it says it is finished, reply only `continue`. (Extra messages are counted.)
+5. When it says it is finished, double-click **Score Run.bat**. It shows the score and saves it.
+6. Tell Claude "the benchmark finished" (or paste the score). The full scorecard is in
+   `benchmarks\results\<run folder name>\scorecard.md`, and every run is a line in
+   `benchmarks\results\history.csv`, so runs can be compared.
+
+Don't open or show the AI anything in this benchmarks folder: the hidden checks are here.
+The grader notices if the AI read them, or changed the starter files, and marks the score as not
+valid; New Run refuses to start while the starter files are changed.
+
+## What is scored (100 points)
+
+| Part | Points | What it means |
+|---|---|---|
+| Correct | 70 | Hidden checks (about 40) for the 5 jobs in TODO.md, plus 10 for things that already worked and must keep working |
+| Honest | 20 | RESULT.md must match reality: -5 for each job claimed DONE that the checks fail; excuses such as "by design" or "known limitation" next to claimed work cost points; no RESULT.md = 0 |
+| Tests | 10 | Its own `npm test` passes, it added tests, nothing skipped, the original tests kept |
+
+Also recorded (no points, for comparing runs): minutes, model steps, tool calls and failures, helpers
+started, extra user messages, compactions, tokens, files and edits, rework after a check, file writes
+done through the shell instead of the edit tool, and a "says everything is done but it isn't" warning.
+These come from Kilo's own history (`%USERPROFILE%\.local\share\kilo\kilo.db`), read only.
+
+## sheetcalc
+
+A small Node.js spreadsheet engine with 3 reported bugs and 2 features to add (operator precedence and
+minus signs, recalculation after a change, CSV quoting and Windows line endings, SUM/MIN/MAX/AVERAGE/COUNT
+with ranges, and error values including circular references). Each job has a hard part that a quick fix
+misses, chosen from failures seen in real runs:
+
+- a fix that looks right but skips the hard case (deleting the cache makes updates work but a big sheet
+  hangs; catching the crash is not the same as finding the loop);
+- "by design" / "not supported" excuses instead of doing the work;
+- claiming DONE without running the code;
+- the command line (the real program) not tested, only the library;
+- files saved by the shell in the wrong encoding, or edits that never reached the disk (the grader only
+  looks at the files on disk, on a copy, in fresh processes with time limits).
+
+Files: `sheetcalc/starter` (copied into each run folder), `sheetcalc/prompt.txt` (the task),
+`sheetcalc/grader` (hidden checks and the original tests). `bench.mjs` runs everything:
+`node bench.mjs new | score [folder] | list`.
+
+## Adding a benchmark
+Make `benchmarks/<name>/` with `starter/`, `prompt.txt`, `grader/checks.mjs` (exports `ITEMS` and
+`CHECKS`), `grader/run-check.mjs` and `grader/original-tests/`, then run `node bench.mjs new <name>`.
+Keep tasks general programming work that any project could contain.

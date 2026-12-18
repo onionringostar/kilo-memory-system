@@ -1,0 +1,10 @@
+{
+  "name": "sheetcalc",
+  "version": "0.3.0",
+  "description": "A tiny spreadsheet engine: cells, formulas, CSV files.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
+}

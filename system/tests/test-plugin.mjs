@@ -161,6 +161,26 @@ ok(/not marked done/.test(r), "...and does not let the task be marked done")
 const clean = { output: "PASS\nRan: node test.mjs -> ALL PASSED; export opened in a text editor, 3 rows" }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check" } }, clean)
 ok(!/warning words/.test(clean.output), "a clean report gets no warning")
+// a builder that only writes a report file keeps the earlier checker PASS; one that changes code does not
+await T({ action: "add", items: ["Write the summary file"] })
+const t5 = JSON.parse(read(`${P}/tasks.json`)).items.find((i) => /summary file/.test(i.text || i.title || ""))
+await T({ action: "update", id: t5.id, status: "doing" })
+await h["tool.execute.after"]({ sessionID: "kidA", tool: "edit", args: { filePath: `${PROJ}/src/app.js` } }, { output: "ok" })
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "code" } }, { output: '<task id="kidA" state="completed">changed app.js</task>'.replace("kidA", "ses_kidA") })
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check" } }, { output: "PASS\nRan: npm test -> 10 pass" })
+await h["tool.execute.after"]({ sessionID: "ses_kidB", tool: "write", args: { filePath: `${PROJ}/RESULT.md` } }, { output: "ok" })
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "report" } }, { output: '<task id="ses_kidB" state="completed">wrote RESULT.md</task>' })
+r = await T({ action: "update", id: t5.id, status: "done", note: "checker PASS" })
+ok(/is now done/.test(r), "a builder that only wrote a report file does not undo the checker PASS")
+await T({ action: "add", items: ["Second code change"] })
+const t6 = JSON.parse(read(`${P}/tasks.json`)).items.find((i) => /Second code change/.test(i.text || i.title || ""))
+await T({ action: "update", id: t6.id, status: "doing" })
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "checker", prompt: "check" } }, { output: "PASS\nRan: npm test" })
+await h["tool.execute.after"]({ sessionID: "ses_kidC", tool: "write", args: { filePath: `${PROJ}/NOTES.md` } }, { output: "ok" })
+await h["tool.execute.after"]({ sessionID: "ses_kidC", tool: "edit", args: { filePath: `${PROJ}/src/app.js` } }, { output: "ok" })
+await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "code" } }, { output: '<task id="ses_kidC" state="completed">changed code</task>' })
+r = await T({ action: "update", id: t6.id, status: "done", note: "checker PASS" })
+ok(/not marked done/.test(r), "...but a builder that changed code does")
 const ne = { output: "Notes: No edit/write tools existed in this environment, so files were written via PowerShell here-strings." }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "x" } }, ne)
 ok(/setup fault/.test(ne.output) && /Install or Repair/.test(ne.output), "a builder without an edit tool is flagged as a setup fault for the coordinator")
@@ -189,7 +209,7 @@ await h["tool.execute.after"]({ sessionID: "s1", tool: "write", args: { filePath
 await reply("s1", "Added the title and checked it.")
 await idle("s1")
 const journal = read(`${P}/journal.md`)
-ok(/Asked: add a title/.test(journal) && /Files changed: index\.html/.test(journal), "journal records the request and changed files")
+ok(/Asked: add a title/.test(journal) && /Files changed:.*index\.html/.test(journal), "journal records the request and changed files")
 
 await say("s1", "coordinator", "add a footer")
 await reply("s1", "Let me look at the files now.")
@@ -236,9 +256,27 @@ const chars = msgs.reduce((n, m) => n + m.parts.reduce((k, p) => k + (p.text || 
 ok(chars / 3.2 < 65536 - 16384 - 7000, `20 big file reads are shrunk to fit the window (about ${Math.round(chars / 3.2)} tokens)`)
 ok(/ERROR at the end/.test(msgs[1].parts[0].state.output), "shortened results keep their ending (errors, test results)")
 ok(msgs[msgs.length - 1].parts[0].state.output.length > 11000, "the newest result is kept whole")
+// thinking from older steps is dropped first, the newest steps keep theirs, and the cut stays put
+const step = (i) => ({ info: { id: "m" + i, role: "assistant" }, parts: [{ type: "reasoning", text: "t".repeat(9000) }, { type: "tool", state: { status: "completed", input: { f: i }, output: "small result " + i } }] })
+const small = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "build it" }] }, step(1), step(2)]
+await h["experimental.chat.messages.transform"]({ sessionID: "th" }, { messages: small })
+ok(small[1].parts.some((p) => p.type === "reasoning"), "a small chat keeps all its thinking")
+const big = () => { const m = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "build it" }] }]; for (let i = 1; i <= 14; i++) m.push(step(i)); return m }
+const b1 = big()
+await h["experimental.chat.messages.transform"]({ sessionID: "th2" }, { messages: b1 })
+const thinkLeft = (m) => m.filter((x) => (x.parts || []).some((p) => p.type === "reasoning")).length
+ok(thinkLeft(b1) < 14 && b1[13].parts[0].type === "reasoning" && b1[14].parts[0].type === "reasoning", `a big chat drops older thinking first (kept ${thinkLeft(b1)} of 14), newest steps keep theirs`)
+ok(b1.every((m) => m.parts.some((p) => p.type === "tool" ? /small result/.test(p.state.output) : true)), "...and keeps every tool result whole when that is enough")
+const b2 = big(); b2.push(step(15))
+await h["experimental.chat.messages.transform"]({ sessionID: "th2" }, { messages: b2 })
+const firstKept = (m) => m.findIndex((x) => x.info.role === "assistant" && x.parts.some((p) => p.type === "reasoning"))
+ok(firstKept(b2) >= firstKept(b1), "the next request keeps the same start (the cut never moves back), so the prompt cache stays valid")
 const o = { output: "z".repeat(50000) }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "read", args: {} }, o)
 ok(o.output.length < 16500, "a single huge tool result is cut")
+const o2 = { output: "x".repeat(40000) + "# tests 12 pass 12" }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: {} }, o2)
+ok(/tests 12 pass 12$/.test(o2.output), "...keeping its end (test summaries, errors)")
 
 console.log("GitHub backup (fake GitHub, memory folder only)")
 await M({ action: "save", kind: "fact", text: "trigger a backup" })

@@ -22,7 +22,8 @@ REPORT: under 250 words - what you did, the files, the check commands with their
 ```
 
 Tips:
-- One task per brief. If a task is big (a new feature, a whole app), split it into parts first (tasks tool, action "add") - one builder per part, each part in its own file.
+- Exact text the user requires (a file's content, a line format, a message): put it in its own fenced block and say "the file's text is exactly this". Helpers read files through a tool that adds `1: `, `2: ` line numbers, so text such as "1: DONE" written inline gets mistaken for numbered lines.
+- One task per brief, or several small related tasks together (see the coordinator's batching rule): then list each task's DONE MEANS separately. If a task is big (a new feature, a whole app), split it into parts first (tasks tool, action "add") - one builder per part, each part in its own file.
 - A bug: the SAME builder finds the cause and fixes it. Write "Fix it as soon as you find the cause."
 - Builders don't judge looks; the checker takes one screenshot and looks for plain breakage. Taste is the user's call.
 - Keep the user's quality words ("photorealistic", "detailed", "smooth") in the brief, with what they mean in practice (textures, real lighting, more detail), so the builder doesn't build the simplest version.
