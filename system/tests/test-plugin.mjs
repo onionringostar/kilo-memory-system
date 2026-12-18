@@ -256,9 +256,27 @@ const chars = msgs.reduce((n, m) => n + m.parts.reduce((k, p) => k + (p.text || 
 ok(chars / 3.2 < 65536 - 16384 - 7000, `20 big file reads are shrunk to fit the window (about ${Math.round(chars / 3.2)} tokens)`)
 ok(/ERROR at the end/.test(msgs[1].parts[0].state.output), "shortened results keep their ending (errors, test results)")
 ok(msgs[msgs.length - 1].parts[0].state.output.length > 11000, "the newest result is kept whole")
+// thinking from older steps is dropped first, the newest steps keep theirs, and the cut stays put
+const step = (i) => ({ info: { id: "m" + i, role: "assistant" }, parts: [{ type: "reasoning", text: "t".repeat(9000) }, { type: "tool", state: { status: "completed", input: { f: i }, output: "small result " + i } }] })
+const small = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "build it" }] }, step(1), step(2)]
+await h["experimental.chat.messages.transform"]({ sessionID: "th" }, { messages: small })
+ok(small[1].parts.some((p) => p.type === "reasoning"), "a small chat keeps all its thinking")
+const big = () => { const m = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "build it" }] }]; for (let i = 1; i <= 14; i++) m.push(step(i)); return m }
+const b1 = big()
+await h["experimental.chat.messages.transform"]({ sessionID: "th2" }, { messages: b1 })
+const thinkLeft = (m) => m.filter((x) => (x.parts || []).some((p) => p.type === "reasoning")).length
+ok(thinkLeft(b1) < 14 && b1[13].parts[0].type === "reasoning" && b1[14].parts[0].type === "reasoning", `a big chat drops older thinking first (kept ${thinkLeft(b1)} of 14), newest steps keep theirs`)
+ok(b1.every((m) => m.parts.some((p) => p.type === "tool" ? /small result/.test(p.state.output) : true)), "...and keeps every tool result whole when that is enough")
+const b2 = big(); b2.push(step(15))
+await h["experimental.chat.messages.transform"]({ sessionID: "th2" }, { messages: b2 })
+const firstKept = (m) => m.findIndex((x) => x.info.role === "assistant" && x.parts.some((p) => p.type === "reasoning"))
+ok(firstKept(b2) >= firstKept(b1), "the next request keeps the same start (the cut never moves back), so the prompt cache stays valid")
 const o = { output: "z".repeat(50000) }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "read", args: {} }, o)
 ok(o.output.length < 16500, "a single huge tool result is cut")
+const o2 = { output: "x".repeat(40000) + "# tests 12 pass 12" }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: {} }, o2)
+ok(/tests 12 pass 12$/.test(o2.output), "...keeping its end (test summaries, errors)")
 
 console.log("GitHub backup (fake GitHub, memory folder only)")
 await M({ action: "save", kind: "fact", text: "trigger a backup" })

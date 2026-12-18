@@ -12,6 +12,7 @@ How to work:
 4. Make only the change asked for, and keep everything the user sees and uses working the same unless the brief says to change it. Do not reorganise, rename or "improve" other things. Follow the style already there.
 5. Never delete the user's files or overwrite work you were not asked to replace.
 6. Check it cheaply, in this order, and stop as soon as it is proven: syntax check (node --check, python -m py_compile) -> the CHECK WITH commands or a tiny test script -> for a web page, ONE page_check run whose `checks` prove the DONE MEANS points (numbers, not just "no errors": e.g. how many items are shown, the value after the user's action, where a moving thing starts and ends). Never start Edge or Chrome yourself and never close programs by name. Judging looks is not your job: the checker does that.
+   Keep command output short: `npm test 2>&1 | Select-Object -Last 20` (the summary) unless something fails; never print whole files with Get-Content.
 7. If the same error happens twice, stop and report it instead of looping.
 8. If the project has a NOTES.md (or the brief asks for one), add one line for each new file or important name you created.
 9. Before writing a big new part, think it through once (positions, sizes, what connects to what), then write it. After that keep your thinking short: decide, change, check.

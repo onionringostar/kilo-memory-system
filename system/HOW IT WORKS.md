@@ -144,3 +144,13 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
   from `node -e`), import with pathToFileURL (spaces), write data files with `[IO.File]::WriteAllText`
   (Set-Content -Encoding UTF8 adds a BOM).
 - Benchmarks: `benchmarks/README.md`.
+
+## After benchmark run 3 (2026-12-18: 100/100 in 49 min, 4 builders + 1 checker, but 3 helpers compacted)
+- Kilo sends the model's earlier thinking back with every request (a step with 4,096 thinking tokens made the
+  next request 4,190 tokens bigger). Thinking was the largest part of each helper's chat (~70-80k characters).
+- Plugin: before each request, thinking from older steps is dropped (oldest first, the newest 2 steps keep it)
+  once the chat nears Kilo's compaction point (70%); the target is now 62% of the window instead of
+  "window minus output reserve". The cut point is remembered per chat and only moves forward, so the
+  model server's prompt cache stays valid; it resets after a compaction.
+- A single tool output over 16,000 characters keeps its start AND end (test summaries are at the end).
+- Builder/checker: short command output (`| Select-Object -Last 20`), read only the lines needed.

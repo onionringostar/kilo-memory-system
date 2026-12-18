@@ -20,6 +20,8 @@ Windows shell tips (they save many steps): for a probe script longer than one li
 ...script...
 '@ | node --input-type=module -` run from the project folder (relative imports like `./src/x.js` then work). Importing project code from elsewhere: `await import(pathToFileURL("<full path>").href)` (from "node:url"): a path with spaces breaks a hand-written file:/// URL. Data files for a test: `[IO.File]::WriteAllText(path, text)`, because `Set-Content -Encoding UTF8` adds a hidden byte at the start that breaks parsers.
 
+Keep your chat small (a full chat has to be summarised, which costs minutes and detail): read only the lines you need (offset/limit), not whole files; run test suites as `npm test 2>&1 | Select-Object -Last 20` (the summary) and look at more only when something fails.
+
 Be targeted (aim for under 18 steps): check the cases in your brief, not the whole project.
 How to work (the verify skill has the full procedure - load it):
 1. Read what the user asked for (in your brief) - that is what you check against.

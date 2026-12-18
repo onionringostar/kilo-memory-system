@@ -336,9 +336,20 @@ function windowTokens() {
   return n >= 8192 ? n : 65536
 }
 function outputReserve(w) { return Math.min(16384, Math.floor(w / 4)) }
+// Kilo compacts a chat when a request reaches compaction.threshold_percent (70) of the window. A compaction
+// in a helper costs minutes and loses detail, so requests are kept a little under that point.
+const COMPACT_AT = 0.70
+const KEEP_THINKING = 2                // the newest assistant messages keep their thinking
+function requestBudgetChars(systemChars) {
+  const w = windowTokens()
+  const byCompaction = Math.floor(w * (COMPACT_AT - 0.08))
+  const byOutput = w - outputReserve(w)
+  const tokens = Math.min(byCompaction, byOutput) - TOOL_DEFS_TOKENS - Math.ceil((systemChars || 0) / CHARS_PER_TOKEN)
+  return Math.max(12000, tokens * CHARS_PER_TOKEN)
+}
 function partChars(p) {
   if (!p) return 0
-  if (p.type === "text") return (p.text || "").length
+  if (p.type === "text" || p.type === "reasoning") return (p.text || "").length
   if (p.type === "tool" && p.state) {
     let n = 0
     try { n += JSON.stringify(p.state.input || {}).length } catch {}
@@ -347,12 +358,40 @@ function partChars(p) {
   }
   return 0
 }
-function shrinkMessages(messages, systemChars) {
-  const w = windowTokens()
-  const budgetTokens = w - TOOL_DEFS_TOKENS - Math.ceil((systemChars || 0) / CHARS_PER_TOKEN) - outputReserve(w)
-  const budgetChars = Math.max(12000, budgetTokens * CHARS_PER_TOKEN)
+// With thinking on, the model's thinking from earlier steps was the biggest part of a helper's chat
+// (benchmark run 3: ~70-80k characters per helper, more than all file reads and command output together),
+// and it made 3 of 5 helpers compact. Old thinking is dropped first (oldest first, never the newest
+// KEEP_THINKING steps). The cut point is remembered per chat and only moves forward, so the start of the
+// chat stays the same between requests and the model server's prompt cache stays valid.
+function dropOldThinking(messages, st, budgetChars, total) {
+  const id = (m, i) => (m && m.info && m.info.id) || "#" + i
+  const assistants = []
+  messages.forEach((m, i) => { if (m && m.info && m.info.role === "assistant") assistants.push(i) })
+  const maxCut = assistants.length > KEEP_THINKING ? assistants[assistants.length - KEEP_THINKING - 1] : -1
+  let cut = st.thinkCut ? messages.findIndex((m, i) => id(m, i) === st.thinkCut) : -1
+  const thinking = messages.map((m) => (m.parts || []).filter((p) => p.type === "reasoning").reduce((n, p) => n + partChars(p), 0))
+  let after = total
+  for (let i = 0; i <= cut; i++) after -= thinking[i]
+  if (after > budgetChars) {                       // move the cut forward until well under the budget
+    while (cut < maxCut && after > budgetChars * 0.8) { cut++; after -= thinking[cut] }
+  }
+  if (cut < 0) return { total, dropped: 0 }
+  st.thinkCut = id(messages[cut], cut)
+  let dropped = 0
+  for (let i = 0; i <= cut; i++) {
+    const parts = messages[i].parts || []
+    for (let k = parts.length - 1; k >= 0; k--) if (parts[k].type === "reasoning") { parts.splice(k, 1); dropped++ }
+  }
+  return { total: after, dropped }
+}
+
+function shrinkMessages(messages, systemChars, st = {}) {
+  const budgetChars = requestBudgetChars(systemChars)
   let total = 0
   for (const m of messages) for (const p of m.parts || []) total += partChars(p)
+  const th = dropOldThinking(messages, st, budgetChars, total)
+  total = th.total
+  st.droppedThinking = th.dropped
   if (total <= budgetChars) return 0
   let trimmed = 0
   const lastIdx = messages.length - 1
@@ -598,7 +637,9 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     "experimental.chat.messages.transform": safe("messages.transform", async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
       const s = input && input.sessionID && sessions.has(input.sessionID) ? S(input.sessionID) : {}
-      const n = shrinkMessages(output.messages, s.systemChars || 20000)
+      const before = s.thinkCut
+      const n = shrinkMessages(output.messages, s.systemChars || 20000, s)
+      if (s.thinkCut && s.thinkCut !== before) log(`chat was getting big: dropped the thinking of older steps (${s.droppedThinking} parts) to avoid a compaction`)
       if (n) log(`chat was getting too big for the model: shortened ${n} older tool result(s) for this request`)
     }),
 
@@ -615,8 +656,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
 
     "tool.execute.after": safe("tool.execute.after", async (input, output) => {
       if (input.tool !== "task" && output && typeof output.output === "string" && output.output.length > MAX_ONE_TOOL_OUTPUT) {
-        output.output = output.output.slice(0, MAX_ONE_TOOL_OUTPUT) +
-          "\n...[output cut to protect the chat's memory - ask for a smaller part (a line range, a narrower search)]"
+        // keep the start and the end: test summaries and errors are at the end
+        output.output = output.output.slice(0, Math.floor(MAX_ONE_TOOL_OUTPUT * 0.4)) +
+          "\n...[middle of this output cut to protect the chat's memory - ask for a smaller part (a line range, a narrower search, | Select-Object -Last 30)]...\n" +
+          output.output.slice(-Math.floor(MAX_ONE_TOOL_OUTPUT * 0.55))
       }
       if (input.sessionID && sessions.has(input.sessionID)) {
         const s = S(input.sessionID)
@@ -675,6 +718,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       const s = S(input.sessionID)
       s.compacting = true
       s.summary = ""
+      s.thinkCut = ""
       // Replace Kilo's long built-in summary format ("Objective / Work State / Next Move / Relevant Files"):
       // it is shown in the chat every time and filled the window again. Ours is short.
       const rules = read(HOME + "/system/rules/compaction.md")
