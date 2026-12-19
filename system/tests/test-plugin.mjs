@@ -292,6 +292,18 @@ await M({ action: "save", kind: "fact", text: "another change" })
 await wait(3000)
 ok(/backup paused/.test(read(`${HOME}/system/plugin-log.txt`)), "nothing is uploaded when a memory file contains something that looks like a key")
 
+console.log("Builder that changes nothing")
+sessions.bk = { parentID: "s1" }; sessions.bk2 = { parentID: "s1" }
+await say("bk", "builder", "build the harness")
+let nudged = []
+for (let i = 1; i <= 30; i++) { const o = { output: "file list" }; await h["tool.execute.after"]({ sessionID: "bk", tool: i % 2 ? "bash" : "read", args: { command: "dir" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
+ok(nudged.length === 2 && nudged[0] === 15 && nudged[1] === 28, "a builder that only reads is reminded at 15 and 28 tool calls (got " + nudged.join(",") + ")")
+await say("bk2", "builder", "build it")
+await h["tool.execute.after"]({ sessionID: "bk2", tool: "write", args: { filePath: PROJ + "/a.js" } }, { output: "ok" })
+nudged = []
+for (let i = 2; i <= 30; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bk2", tool: "bash", args: { command: "dir" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
+ok(!nudged.length, "a builder that has changed a file is not reminded")
+
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed")
 try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {}   // Windows may still hold a file open
 process.exit(failed ? 1 : 0)

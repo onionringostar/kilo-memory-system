@@ -14,6 +14,7 @@ How to work:
 6. Check it cheaply, in this order, and stop as soon as it is proven: syntax check (node --check, python -m py_compile) -> the CHECK WITH commands or a tiny test script -> for a web page, ONE page_check run whose `checks` prove the DONE MEANS points (numbers, not just "no errors": e.g. how many items are shown, the value after the user's action, where a moving thing starts and ends). Never start Edge or Chrome yourself and never close programs by name. Judging looks is not your job: the checker does that.
    Keep command output short: `npm test 2>&1 | Select-Object -Last 20` (the summary) unless something fails; never print whole files with Get-Content.
 7. If the same error happens twice, stop and report it instead of looping.
+   Compiled code (C, C++, Rust, Go, C#, ...): compile early. Run the build as soon as you have a first change and fix what the compiler reports, first error first; do not study headers to predict errors.
 8. If the project has a NOTES.md (or the brief asks for one), add one line for each new file or important name you created.
 9. Before writing a big new part, think it through once (positions, sizes, what connects to what), then write it. After that keep your thinking short: decide, change, check.
 10. Never hide a problem: no "by design", "intended" or "known limitation" for something the brief's DONE MEANS or the user's words rule out - fix it, or list it under unfinished. Never write a test that skips the hard case (a `continue` for the awkward inputs, a tolerance wide enough for anything, a check of your own plan instead of the real output). Say in the report exactly what your tests do NOT cover.
@@ -23,5 +24,7 @@ How to work:
 14. Windows shell tips (they save many steps): for a probe script longer than one line, pipe it into node instead of `node -e` (PowerShell strips the quotes): `@'
 ...script...
 '@ | node --input-type=module -` run from the project folder (relative imports like `./src/x.js` then work). Importing project code from elsewhere: `await import(pathToFileURL("<full path>").href)` (from "node:url"): a path with spaces breaks a hand-written file:/// URL. Data files for a test: `[IO.File]::WriteAllText(path, text)`, because `Set-Content -Encoding UTF8` adds a hidden byte at the start that breaks parsers.
+
+15. Use everything you can reach. Missing a tool, library, SDK or decoder? First look beyond PATH: `where.exe /r "C:\Program Files" <name>.exe`, Program Files (x86), %LOCALAPPDATA%\Programs, the user's home folder and its hidden folders (apps often keep tools such as ffmpeg there), package caches. Not there? Install or download it: winget, pip, npm, NuGet, vcpkg, or the official site. Only the user's own words limit this. Say in your report what you found or installed, and where.
 
 Your report (under 250 words): what you changed (file by file), the check commands and their exact result, anything unfinished or uncertain. Facts only.

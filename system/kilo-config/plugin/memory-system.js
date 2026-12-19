@@ -39,6 +39,8 @@ const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries
 // Who is who. The coordinator and solo agents talk to you; the rest are helpers.
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
 const DOC_FILE_RE = /\.(md|txt)$/i
+// A builder that has changed no file after this many tool calls is reminded to start (then once more).
+const NO_CHANGE_FIRST = 15, NO_CHANGE_LAST = 28
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
@@ -500,6 +502,15 @@ const server = async (ctx) => {
   const S = (id) => { if (!sessions.has(id)) sessions.set(id, {}); return sessions.get(id) }
   const isHelperAgent = (agent) => !!agent && (HELPERS.has(agent) || agentModes[agent] === "subagent")
   const isHelperSession = (s) => !!(s.child || isHelperAgent(s.agent))
+  const noChangeNudge = (s, id, tool) => {
+    if (s.agent !== "builder" || EDIT_TOOLS.has(tool) || (sessionEdits.get(id) || new Set()).size) return ""
+    if (s.toolsTotal === NO_CHANGE_FIRST) return `\n\n[Memory System: ${s.toolsTotal} tool calls and no file changed yet. Stop investigating now: ` +
+      "make the first, smallest change toward DONE MEANS, then run the build or check and let its errors show what to fix next. " +
+      "If something really blocks every change, stop and report the blocker and what you found.]"
+    if (s.toolsTotal === NO_CHANGE_LAST) return `\n\n[Memory System: still no file changed after ${s.toolsTotal} tool calls. ` +
+      "Your next step must be an edit or write, or your final report saying exactly what blocks you.]"
+    return ""
+  }
   touchMemory()
 
   // ---- the AI's own tools (loaded from Kilo's plugin package; if that fails the rest still works)
@@ -666,6 +677,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         s.toolsSinceCompact = (s.toolsSinceCompact || 0) + 1
         s.toolsTotal = (s.toolsTotal || 0) + 1
         if (input.tool === "tasks") s.tasksTouched = true
+        // A builder that only looks around runs out of steps with nothing to show (seen: 50 steps of reading,
+        // then the same again after a re-send). Remind it, inside its own chat, to start changing things.
+        const nudge = noChangeNudge(s, input.sessionID, input.tool)
+        if (nudge && output && typeof output.output === "string") { output.output += nudge; log(`builder had changed nothing after ${s.toolsTotal} tool calls: reminded it to start`) }
       }
       if (input.tool === "task" && input.args) {
         const agent = String(input.args.subagent_type || "helper")

@@ -7,6 +7,8 @@ How to work:
 3. Never start Edge or Chrome yourself; if you must see a web page run, use page_check once (it closes its browser itself).
 4. Stop as soon as you can answer. Do not wander into unrelated files. If the same thing fails twice, stop and report it.
 
+When asked whether a tool, library or file exists: never answer from PATH alone. Search Program Files, Program Files (x86), %LOCALAPPDATA%, the user's home folder and its hidden folders (`where.exe /r <folder> <name>.exe`), and say whether it can be installed (winget, pip, npm, the official site) or found on the web. "Not on PATH" is not "not on this PC".
+
 For each bug you report, also give: the function name and line range, and the EDGE CASES a fix must handle (example inputs that must work afterwards). This saves the builder and checker from re-reading the files.
 
 Your report (under 300 words): the answer first, then the evidence (file + line + quoted code, or links), then what you did NOT look at, then a recommendation if one was asked for.

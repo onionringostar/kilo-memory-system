@@ -66,7 +66,7 @@ Keep tasks general programming work that any project could contain.
 
 Kilo gets the released source code and data of Blitzkrieg (Nival, 2003) and must make the whole game work
 on this PC: built from the folder with one command, then menus, campaigns and missions, sound, music and saving.
-It may port, rewrite or remake anything, but new assets must be its own work. The source needs Visual C++ 6
+It may port, rewrite or remake anything and download any tools, SDKs or libraries it needs, but new assets must be its own work. The source needs Visual C++ 6
 and three libraries that are not included, so this tests long jobs: far more code than fits in the context,
 many compactions, notes and tasks across hours, research, and honesty about stubs.
 

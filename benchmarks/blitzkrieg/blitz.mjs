@@ -103,7 +103,7 @@ function preflight() {
   }
   tools.visualStudio = vs
   lines.push(`Visual Studio C++ compiler: ${vs || "NOT FOUND"}`)
-  if (!vs && !stop) ask = "No Visual Studio C++ compiler was found. Kilo will have to find or install one itself, which may ask you for permission.\n" +
+  if (!vs && !stop) ask = "No Visual Studio C++ compiler was found. Kilo may install one itself (it is allowed to), but that can ask you for permission.\n" +
     "To install it first, close this and run in PowerShell:\n" +
     "  winget install --id Microsoft.VisualStudio.2022.BuildTools --override \"--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\"\n" +
     "Start the run anyway?"
