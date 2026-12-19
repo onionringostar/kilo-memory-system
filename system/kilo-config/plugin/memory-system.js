@@ -39,8 +39,11 @@ const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries
 // Who is who. The coordinator and solo agents talk to you; the rest are helpers.
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
 const DOC_FILE_RE = /\.(md|txt)$/i
-// A builder that has changed no file after this many tool calls is reminded to start (then once more).
-const NO_CHANGE_FIRST = 15, NO_CHANGE_LAST = 28
+// A builder that has changed no file after this many tool calls is reminded to start; from NO_CHANGE_BLOCK on,
+// its reading tools are refused until it writes or edits a file (Qwen ignored "write first" in its brief).
+const NO_CHANGE_FIRST = 12, NO_CHANGE_BLOCK = 18, NO_CHANGE_LAST = 28
+const READ_TOOLS = new Set(["read", "grep", "glob", "list", "codesearch"])
+const READ_ONLY_CMD_RE = /^\s*(?:cmd(?:\.exe)?\s+\/c\s+)?["']?(?:Get-Content|gc|cat|type|more|Get-ChildItem|gci|dir|ls|Select-String|sls|findstr|grep|rg|Get-Item|Test-Path|where(?:\.exe)?|Get-Command|Format-Hex|Compare-Object|Measure-Object|Write-Host\s+["']?=+|echo\s+["']?=+|\$\w+\s*=\s*["'][^"']*["']\s*;\s*(?:Get-Content|Select-String|Get-ChildItem|Test-Path))\b/i
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
@@ -518,11 +521,19 @@ const server = async (ctx) => {
   const S = (id) => { if (!sessions.has(id)) sessions.set(id, {}); return sessions.get(id) }
   const isHelperAgent = (agent) => !!agent && (HELPERS.has(agent) || agentModes[agent] === "subagent")
   const isHelperSession = (s) => !!(s.child || isHelperAgent(s.agent))
+  const readingBlocked = (s, id, tool, args) => {
+    if (s.agent !== "builder" || (s.toolsTotal || 0) < NO_CHANGE_BLOCK || (sessionEdits.get(id) || new Set()).size) return false
+    if (READ_TOOLS.has(tool)) return true
+    return tool === "bash" && !!args && typeof args.command === "string" && READ_ONLY_CMD_RE.test(args.command)
+  }
   const noChangeNudge = (s, id, tool) => {
     if (s.agent !== "builder" || EDIT_TOOLS.has(tool) || (sessionEdits.get(id) || new Set()).size) return ""
     if (s.toolsTotal === NO_CHANGE_FIRST) return `\n\n[Memory System: ${s.toolsTotal} tool calls and no file changed yet. Stop investigating now: ` +
       "make the first, smallest change toward DONE MEANS, then run the build or check and let its errors show what to fix next. " +
       "If something really blocks every change, stop and report the blocker and what you found.]"
+    if (s.toolsTotal === NO_CHANGE_BLOCK) return `\n\n[Memory System: ${s.toolsTotal} tool calls and still no file changed. From now on reading tools ` +
+      "(read, grep, glob, list, and shell commands that only look at files) are refused until you write or edit a file. " +
+      "Write the first file of the change now, or run the build, or give your final report saying what blocks you.]"
     if (s.toolsTotal === NO_CHANGE_LAST) return `\n\n[Memory System: still no file changed after ${s.toolsTotal} tool calls. ` +
       "Your next step must be an edit or write, or your final report saying exactly what blocks you.]"
     return ""
@@ -673,6 +684,12 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
 
     // Not wrapped in safe(): throwing here is how a command is refused (the AI sees the message).
     "tool.execute.before": async (input, output) => {
+      const st = input && input.sessionID && sessions.has(input.sessionID) ? S(input.sessionID) : null
+      if (st && readingBlocked(st, input.sessionID, input.tool, output && output.args)) {
+        log(`refused a builder's ${input.tool} call: ${st.toolsTotal} tool calls and no file changed yet`)
+        throw new Error(`Refused by the Memory System: ${st.toolsTotal} tool calls and no file changed yet, so looking around is paused. ` +
+          "Your next call must write or edit a file of the change (or run the build/program), or stop and give your final report saying exactly what blocks you.")
+      }
       const a = output && output.args
       if (!a || typeof a.command !== "string") return
       const why = browserMisuse(a.command, dir)

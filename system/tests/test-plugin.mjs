@@ -297,7 +297,16 @@ sessions.bk = { parentID: "s1" }; sessions.bk2 = { parentID: "s1" }
 await say("bk", "builder", "build the harness")
 let nudged = []
 for (let i = 1; i <= 30; i++) { const o = { output: "file list" }; await h["tool.execute.after"]({ sessionID: "bk", tool: i % 2 ? "bash" : "read", args: { command: "dir" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
-ok(nudged.length === 2 && nudged[0] === 15 && nudged[1] === 28, "a builder that only reads is reminded at 15 and 28 tool calls (got " + nudged.join(",") + ")")
+ok(nudged.join(",") === "12,18,28", "a builder that only reads is reminded at 12, told reading stops at 18, and reminded at 28 (got " + nudged.join(",") + ")")
+const tryCall = async (id, tool, args) => { try { await h["tool.execute.before"]({ sessionID: id, tool }, { args }); return "ran" } catch (e) { return /Refused by the Memory System/.test(e.message) ? "refused" : "other" } }
+ok(await tryCall("bk", "read", { filePath: "x" }) === "refused", "after 18 calls with no change, the builder's read is refused")
+ok(await tryCall("bk", "bash", { command: 'Get-Content "a.h" -TotalCount 40' }) === "refused", "...and so is a shell command that only reads files")
+ok(await tryCall("bk", "bash", { command: '$m="C:\\x"; Select-String -Path "$m\\a.h" -Pattern y' }) === "refused", "...also with a variable in front")
+ok(await tryCall("bk", "bash", { command: "cmd /c build_dlls.bat" }) === "ran", "...but running the build is allowed")
+ok(await tryCall("bk", "write", { filePath: PROJ + "/b.bat", content: "x" }) === "ran", "...and writing a file is allowed")
+await h["tool.execute.after"]({ sessionID: "bk", tool: "write", args: { filePath: PROJ + "/b.bat" } }, { output: "ok" })
+ok(await tryCall("bk", "read", { filePath: "x" }) === "ran", "once a file is changed, reading works again")
+ok(await tryCall("bk2", "read", { filePath: "x" }) === "ran", "a builder that changed a file early is never refused")
 await say("bk2", "builder", "build it")
 await h["tool.execute.after"]({ sessionID: "bk2", tool: "write", args: { filePath: PROJ + "/a.js" } }, { output: "ok" })
 nudged = []
