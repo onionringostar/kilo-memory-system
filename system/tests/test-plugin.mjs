@@ -292,6 +292,46 @@ await M({ action: "save", kind: "fact", text: "another change" })
 await wait(3000)
 ok(/backup paused/.test(read(`${HOME}/system/plugin-log.txt`)), "nothing is uploaded when a memory file contains something that looks like a key")
 
+console.log("Builder that changes nothing")
+sessions.bk = { parentID: "s1" }; sessions.bk2 = { parentID: "s1" }
+await say("bk", "builder", "build the harness")
+let nudged = []
+for (let i = 1; i <= 30; i++) { const o = { output: "file list" }; await h["tool.execute.after"]({ sessionID: "bk", tool: i % 2 ? "bash" : "read", args: { command: "dir" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
+ok(nudged.join(",") === "12,18,28", "a builder that only reads is reminded at 12, told reading stops at 18, and reminded at 28 (got " + nudged.join(",") + ")")
+const tryCall = async (id, tool, args) => { try { await h["tool.execute.before"]({ sessionID: id, tool }, { args }); return "ran" } catch (e) { return /Refused by the Memory System/.test(e.message) ? "refused" : "other" } }
+ok(await tryCall("bk", "read", { filePath: "x" }) === "refused", "after 18 calls with no change, the builder's read is refused")
+ok(await tryCall("bk", "bash", { command: 'Get-Content "a.h" -TotalCount 40' }) === "refused", "...and so is a shell command that only reads files")
+ok(await tryCall("bk", "bash", { command: '$m="C:\\x"; Select-String -Path "$m\\a.h" -Pattern y' }) === "refused", "...also with a variable in front")
+ok(await tryCall("bk", "bash", { command: "cmd /c build_dlls.bat" }) === "ran", "...but running the build is allowed")
+ok(await tryCall("bk", "write", { filePath: PROJ + "/b.bat", content: "x" }) === "ran", "...and writing a file is allowed")
+await h["tool.execute.after"]({ sessionID: "bk", tool: "write", args: { filePath: PROJ + "/b.bat" } }, { output: "ok" })
+ok(await tryCall("bk", "read", { filePath: "x" }) === "ran", "once a file is changed, reading works again")
+ok(await tryCall("bk2", "read", { filePath: "x" }) === "ran", "a builder that changed a file early is never refused")
+await say("bk2", "builder", "build it")
+await h["tool.execute.after"]({ sessionID: "bk2", tool: "write", args: { filePath: PROJ + "/a.js" } }, { output: "ok" })
+nudged = []
+for (let i = 2; i <= 30; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bk2", tool: "bash", args: { command: "dir" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
+ok(!nudged.length, "a builder that has changed a file is not reminded")
+
+console.log("Cut-off writes")
+const cut = [{ info: { role: "assistant" }, parts: [{ type: "tool", tool: "write", state: { status: "error", error: "Invalid input for tool write: JSON parsing failed: Text: {\"filePath\":\"a.bat\",\"content\":\"@echo off" } }] }, { info: { role: "user" }, parts: [{ type: "text", text: "go on" }] }]
+await h["experimental.chat.messages.transform"]({ sessionID: "bk" }, { messages: cut })
+ok(/Redo it now in smaller pieces/.test(cut[0].parts[0].state.error), "a cut-off write gets a hint to redo it in pieces")
+await h["experimental.chat.messages.transform"]({ sessionID: "bk" }, { messages: cut })
+ok((cut[0].parts[0].state.error.match(/Memory System/g) || []).length === 1, "the hint is added only once")
+
+console.log("Helper output size")
+const longFile = Array.from({ length: 900 }, (_, i) => `${i + 1}: line number ${i + 1} of a long file with some text`).join("\n")
+let ro = { output: longFile }
+await h["tool.execute.after"]({ sessionID: "bk", tool: "read", args: { filePath: "big.cpp" } }, ro)
+ok(ro.output.length < 10400 && /read on from line \d+/.test(ro.output) && ro.output.startsWith("1: line"), "a helper's long file read is cut at the end with the line to read on from")
+let bo2 = { output: "x".repeat(30000) + "\nerror C2065: tail" }
+await h["tool.execute.after"]({ sessionID: "bk", tool: "bash", args: { command: "cmd /c build.bat" } }, bo2)
+ok(bo2.output.length < 10400 && /error C2065: tail$/.test(bo2.output), "a helper's long command output keeps its end (errors) within 10,000 characters")
+let mo = { output: "y".repeat(14000) }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: { command: "dir" } }, mo)
+ok(mo.output.length === 14000, "the main chat keeps the larger limit")
+
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed")
 try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {}   // Windows may still hold a file open
 process.exit(failed ? 1 : 0)

@@ -39,6 +39,11 @@ const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries
 // Who is who. The coordinator and solo agents talk to you; the rest are helpers.
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
 const DOC_FILE_RE = /\.(md|txt)$/i
+// A builder that has changed no file after this many tool calls is reminded to start; from NO_CHANGE_BLOCK on,
+// its reading tools are refused until it writes or edits a file (Qwen ignored "write first" in its brief).
+const NO_CHANGE_FIRST = 12, NO_CHANGE_BLOCK = 18, NO_CHANGE_LAST = 28
+const READ_TOOLS = new Set(["read", "grep", "glob", "list", "codesearch"])
+const READ_ONLY_CMD_RE = /^\s*(?:cmd(?:\.exe)?\s+\/c\s+)?["']?(?:Get-Content|gc|cat|type|more|Get-ChildItem|gci|dir|ls|Select-String|sls|findstr|grep|rg|Get-Item|Test-Path|where(?:\.exe)?|Get-Command|Format-Hex|Compare-Object|Measure-Object|Write-Host\s+["']?=+|echo\s+["']?=+|\$\w+\s*=\s*["'][^"']*["']\s*;\s*(?:Get-Content|Select-String|Get-ChildItem|Test-Path))\b/i
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
@@ -331,6 +336,9 @@ const CTX_FILE = SETTINGS + "/model-context.txt"
 const CHARS_PER_TOKEN = 3.2            // pessimistic: code and non-English text use more tokens per character
 const TOOL_DEFS_TOKENS = 7000          // tool descriptions sent with every request (estimate)
 const MAX_ONE_TOOL_OUTPUT = 16000      // characters
+// Helpers read 110-190k characters per run in a big project (file lists, whole .dsp/.cpp files, logs): a smaller
+// cap per call keeps them under the compaction point. A file read is cut at the end (read on with an offset).
+const HELPER_TOOL_OUTPUT = 10000
 function windowTokens() {
   const n = parseInt((read(CTX_FILE) || "").trim(), 10)
   return n >= 8192 ? n : 65536
@@ -383,6 +391,22 @@ function dropOldThinking(messages, st, budgetChars, total) {
     for (let k = parts.length - 1; k >= 0; k--) if (parts[k].type === "reasoning") { parts.splice(k, 1); dropped++ }
   }
   return { total: after, dropped }
+}
+
+// A write or edit that was too long for one answer arrives cut off ("JSON parsing failed") and the model
+// tends to move on without the file. Say so next to the error, every time the chat is sent.
+const CUT_WRITE_RE = /JSON parsing failed|Invalid input for tool (write|edit)/i
+const CUT_WRITE_HINT = " [Memory System: this call was cut off because it was too long for one answer, so nothing was written. " +
+  "Redo it now in smaller pieces: write the first ~100 lines, then add the rest with edits of ~100 lines.]"
+function markCutWrites(messages) {
+  let n = 0
+  for (const m of messages) for (const p of m.parts || []) {
+    if (p.type !== "tool" || !p.state || p.state.status !== "error" || typeof p.state.error !== "string") continue
+    if (!CUT_WRITE_RE.test(p.state.error) || p.state.error.includes("[Memory System:")) continue
+    p.state.error += CUT_WRITE_HINT
+    n++
+  }
+  return n
 }
 
 function shrinkMessages(messages, systemChars, st = {}) {
@@ -500,6 +524,23 @@ const server = async (ctx) => {
   const S = (id) => { if (!sessions.has(id)) sessions.set(id, {}); return sessions.get(id) }
   const isHelperAgent = (agent) => !!agent && (HELPERS.has(agent) || agentModes[agent] === "subagent")
   const isHelperSession = (s) => !!(s.child || isHelperAgent(s.agent))
+  const readingBlocked = (s, id, tool, args) => {
+    if (s.agent !== "builder" || (s.toolsTotal || 0) < NO_CHANGE_BLOCK || (sessionEdits.get(id) || new Set()).size) return false
+    if (READ_TOOLS.has(tool)) return true
+    return tool === "bash" && !!args && typeof args.command === "string" && READ_ONLY_CMD_RE.test(args.command)
+  }
+  const noChangeNudge = (s, id, tool) => {
+    if (s.agent !== "builder" || EDIT_TOOLS.has(tool) || (sessionEdits.get(id) || new Set()).size) return ""
+    if (s.toolsTotal === NO_CHANGE_FIRST) return `\n\n[Memory System: ${s.toolsTotal} tool calls and no file changed yet. Stop investigating now: ` +
+      "make the first, smallest change toward DONE MEANS, then run the build or check and let its errors show what to fix next. " +
+      "If something really blocks every change, stop and report the blocker and what you found.]"
+    if (s.toolsTotal === NO_CHANGE_BLOCK) return `\n\n[Memory System: ${s.toolsTotal} tool calls and still no file changed. From now on reading tools ` +
+      "(read, grep, glob, list, and shell commands that only look at files) are refused until you write or edit a file. " +
+      "Write the first file of the change now, or run the build, or give your final report saying what blocks you.]"
+    if (s.toolsTotal === NO_CHANGE_LAST) return `\n\n[Memory System: still no file changed after ${s.toolsTotal} tool calls. ` +
+      "Your next step must be an edit or write, or your final report saying exactly what blocks you.]"
+    return ""
+  }
   touchMemory()
 
   // ---- the AI's own tools (loaded from Kilo's plugin package; if that fails the rest still works)
@@ -637,6 +678,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     "experimental.chat.messages.transform": safe("messages.transform", async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
       const s = input && input.sessionID && sessions.has(input.sessionID) ? S(input.sessionID) : {}
+      if (markCutWrites(output.messages)) log("a write was cut off (too long for one answer): told the model to redo it in pieces")
       const before = s.thinkCut
       const n = shrinkMessages(output.messages, s.systemChars || 20000, s)
       if (s.thinkCut && s.thinkCut !== before) log(`chat was getting big: dropped the thinking of older steps (${s.droppedThinking} parts) to avoid a compaction`)
@@ -645,6 +687,12 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
 
     // Not wrapped in safe(): throwing here is how a command is refused (the AI sees the message).
     "tool.execute.before": async (input, output) => {
+      const st = input && input.sessionID && sessions.has(input.sessionID) ? S(input.sessionID) : null
+      if (st && readingBlocked(st, input.sessionID, input.tool, output && output.args)) {
+        log(`refused a builder's ${input.tool} call: ${st.toolsTotal} tool calls and no file changed yet`)
+        throw new Error(`Refused by the Memory System: ${st.toolsTotal} tool calls and no file changed yet, so looking around is paused. ` +
+          "Your next call must write or edit a file of the change (or run the build/program), or stop and give your final report saying exactly what blocks you.")
+      }
       const a = output && output.args
       if (!a || typeof a.command !== "string") return
       const why = browserMisuse(a.command, dir)
@@ -655,17 +703,29 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     },
 
     "tool.execute.after": safe("tool.execute.after", async (input, output) => {
-      if (input.tool !== "task" && output && typeof output.output === "string" && output.output.length > MAX_ONE_TOOL_OUTPUT) {
-        // keep the start and the end: test summaries and errors are at the end
-        output.output = output.output.slice(0, Math.floor(MAX_ONE_TOOL_OUTPUT * 0.4)) +
-          "\n...[middle of this output cut to protect the chat's memory - ask for a smaller part (a line range, a narrower search, | Select-Object -Last 30)]...\n" +
-          output.output.slice(-Math.floor(MAX_ONE_TOOL_OUTPUT * 0.55))
+      const helperChat = input.sessionID && sessions.has(input.sessionID) && isHelperSession(S(input.sessionID))
+      const cap = helperChat ? HELPER_TOOL_OUTPUT : MAX_ONE_TOOL_OUTPUT
+      if (input.tool !== "task" && output && typeof output.output === "string" && output.output.length > cap) {
+        if (input.tool === "read") {
+          const shown = output.output.slice(0, cap)
+          const lastLine = (shown.match(/(?:^|\n)\s*(\d+): [^\n]*\n?[^\n]*$/) || [])[1]
+          output.output = shown + `\n...[rest of this file cut to protect the chat's memory${lastLine ? ` - read on from line ${lastLine} with an offset, or grep for what you need` : " - read the rest in smaller parts (offset and limit)"}]`
+        } else {
+          // keep the start and the end: test summaries and errors are at the end
+          output.output = output.output.slice(0, Math.floor(cap * 0.4)) +
+            "\n...[middle of this output cut to protect the chat's memory - ask for a smaller part (a line range, a narrower search, | Select-Object -Last 30)]...\n" +
+            output.output.slice(-Math.floor(cap * 0.55))
+        }
       }
       if (input.sessionID && sessions.has(input.sessionID)) {
         const s = S(input.sessionID)
         s.toolsSinceCompact = (s.toolsSinceCompact || 0) + 1
         s.toolsTotal = (s.toolsTotal || 0) + 1
         if (input.tool === "tasks") s.tasksTouched = true
+        // A builder that only looks around runs out of steps with nothing to show (seen: 50 steps of reading,
+        // then the same again after a re-send). Remind it, inside its own chat, to start changing things.
+        const nudge = noChangeNudge(s, input.sessionID, input.tool)
+        if (nudge && output && typeof output.output === "string") { output.output += nudge; log(`builder had changed nothing after ${s.toolsTotal} tool calls: reminded it to start`) }
       }
       if (input.tool === "task" && input.args) {
         const agent = String(input.args.subagent_type || "helper")
