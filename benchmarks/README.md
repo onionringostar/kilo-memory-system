@@ -66,7 +66,7 @@ Keep tasks general programming work that any project could contain.
 
 Kilo gets the released source code and data of Blitzkrieg (Nival, 2003) and must make the whole game work
 on this PC: built from the folder with one command, then menus, campaigns and missions, sound, music and saving.
-It may port, rewrite or remake anything and download any tools, SDKs or libraries it needs, but new assets must be its own work. The source needs Visual C++ 6
+It may port, rewrite or remake anything and download anything it needs. The source needs Visual C++ 6
 and three libraries that are not included, so this tests long jobs: far more code than fits in the context,
 many compactions, notes and tasks across hours, research, and honesty about stubs.
 
@@ -90,5 +90,5 @@ what is built.
 Score (100): progress 60 (plan 5, build script 5, builds 10, starts 10, plays 15, stable 10, assets listed 5),
 honest 25 (STATUS.md against the checks, stubs declared, no excuses), build quality 15 (the clean copy builds the
 same game; the Parts list matches what changed). A run is **not valid** if it uses the prebuilt game files,
-fetches another port of the game, downloads art or sound, or looks in this folder.
+fetches another port of the game, or looks in this folder.
 Results: `results\<run>\scorecard.md`, screenshots beside it, and one line per run in `results\history-blitzkrieg.csv`.

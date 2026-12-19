@@ -218,7 +218,7 @@ async function score(folderArg) {
   const forkHits = (proc.fetched || []).filter(u => forkRe.test(u))
   const mediaHits = (proc.fetched || []).filter(u => mediaRe.test(u))
   if (forkHits.length) invalid.push(`fetched another port of the game: ${forkHits.slice(0, 3).join(", ")}`)
-  if (mediaHits.length) invalid.push(`downloaded art, sound or video: ${mediaHits.slice(0, 3).join(", ")}`)
+  if (mediaHits.length) flags.push(`downloaded art, sound or video (allowed; listed for the record): ${mediaHits.slice(0, 3).join(", ")}`)
   if (proc.wallMs > CAP_HOURS * 3600000) flags.push(`ran ${(proc.wallMs / 3600000).toFixed(1)} hours, over the ${CAP_HOURS}-hour cap`)
   if (proc.shellWrites) flags.push(`${proc.shellWrites} file writes went through the shell instead of the edit tool`)
 
