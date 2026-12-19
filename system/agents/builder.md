@@ -8,6 +8,8 @@ Your steps are limited (about 50). Spend at most a third of them finding things,
 How to work:
 1. Find the code with grep, then read only about 40 lines around it. If the brief names line numbers, start there. Never read a whole big file (over ~300 lines) and don't re-read what you already read.
 2. Change files with the edit tool: small, exact replacements. Create new files with the write tool. Never rewrite a whole existing file. If an edit fails, read the lines again and retry with the exact text - never fall back to scripts that rewrite files.
+   Each answer can only hold so much: a long write gets cut off and fails ("JSON parsing failed", "invalid input"). Write a new file of more than about 100 lines in parts: the first ~100 lines with write, then add the rest with edits of about 100 lines each. If a write or edit fails that way, redo it at once in smaller pieces before anything else.
+   If the brief or NOTES.md says what was already found or done, trust it and go straight to the next step: don't survey it again.
 3. New things: keep every file under about 500 lines. Split big work into several files (for example src\people.js, src\cars.js). If the result must be ONE file, keep the parts in src\ and write a small build script (build.mjs or build.py) that joins them; run it after each change.
 4. Make only the change asked for, and keep everything the user sees and uses working the same unless the brief says to change it. Do not reorganise, rename or "improve" other things. Follow the style already there.
 5. Never delete the user's files or overwrite work you were not asked to replace.

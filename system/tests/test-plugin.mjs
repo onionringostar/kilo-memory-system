@@ -304,6 +304,13 @@ nudged = []
 for (let i = 2; i <= 30; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bk2", tool: "bash", args: { command: "dir" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
 ok(!nudged.length, "a builder that has changed a file is not reminded")
 
+console.log("Cut-off writes")
+const cut = [{ info: { role: "assistant" }, parts: [{ type: "tool", tool: "write", state: { status: "error", error: "Invalid input for tool write: JSON parsing failed: Text: {\"filePath\":\"a.bat\",\"content\":\"@echo off" } }] }, { info: { role: "user" }, parts: [{ type: "text", text: "go on" }] }]
+await h["experimental.chat.messages.transform"]({ sessionID: "bk" }, { messages: cut })
+ok(/Redo it now in smaller pieces/.test(cut[0].parts[0].state.error), "a cut-off write gets a hint to redo it in pieces")
+await h["experimental.chat.messages.transform"]({ sessionID: "bk" }, { messages: cut })
+ok((cut[0].parts[0].state.error.match(/Memory System/g) || []).length === 1, "the hint is added only once")
+
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed")
 try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {}   // Windows may still hold a file open
 process.exit(failed ? 1 : 0)

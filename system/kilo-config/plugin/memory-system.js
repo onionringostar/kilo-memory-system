@@ -387,6 +387,22 @@ function dropOldThinking(messages, st, budgetChars, total) {
   return { total: after, dropped }
 }
 
+// A write or edit that was too long for one answer arrives cut off ("JSON parsing failed") and the model
+// tends to move on without the file. Say so next to the error, every time the chat is sent.
+const CUT_WRITE_RE = /JSON parsing failed|Invalid input for tool (write|edit)/i
+const CUT_WRITE_HINT = " [Memory System: this call was cut off because it was too long for one answer, so nothing was written. " +
+  "Redo it now in smaller pieces: write the first ~100 lines, then add the rest with edits of ~100 lines.]"
+function markCutWrites(messages) {
+  let n = 0
+  for (const m of messages) for (const p of m.parts || []) {
+    if (p.type !== "tool" || !p.state || p.state.status !== "error" || typeof p.state.error !== "string") continue
+    if (!CUT_WRITE_RE.test(p.state.error) || p.state.error.includes("[Memory System:")) continue
+    p.state.error += CUT_WRITE_HINT
+    n++
+  }
+  return n
+}
+
 function shrinkMessages(messages, systemChars, st = {}) {
   const budgetChars = requestBudgetChars(systemChars)
   let total = 0
@@ -648,6 +664,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     "experimental.chat.messages.transform": safe("messages.transform", async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
       const s = input && input.sessionID && sessions.has(input.sessionID) ? S(input.sessionID) : {}
+      if (markCutWrites(output.messages)) log("a write was cut off (too long for one answer): told the model to redo it in pieces")
       const before = s.thinkCut
       const n = shrinkMessages(output.messages, s.systemChars || 20000, s)
       if (s.thinkCut && s.thinkCut !== before) log(`chat was getting big: dropped the thinking of older steps (${s.droppedThinking} parts) to avoid a compaction`)
