@@ -336,6 +336,9 @@ const CTX_FILE = SETTINGS + "/model-context.txt"
 const CHARS_PER_TOKEN = 3.2            // pessimistic: code and non-English text use more tokens per character
 const TOOL_DEFS_TOKENS = 7000          // tool descriptions sent with every request (estimate)
 const MAX_ONE_TOOL_OUTPUT = 16000      // characters
+// Helpers read 110-190k characters per run in a big project (file lists, whole .dsp/.cpp files, logs): a smaller
+// cap per call keeps them under the compaction point. A file read is cut at the end (read on with an offset).
+const HELPER_TOOL_OUTPUT = 10000
 function windowTokens() {
   const n = parseInt((read(CTX_FILE) || "").trim(), 10)
   return n >= 8192 ? n : 65536
@@ -700,11 +703,19 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     },
 
     "tool.execute.after": safe("tool.execute.after", async (input, output) => {
-      if (input.tool !== "task" && output && typeof output.output === "string" && output.output.length > MAX_ONE_TOOL_OUTPUT) {
-        // keep the start and the end: test summaries and errors are at the end
-        output.output = output.output.slice(0, Math.floor(MAX_ONE_TOOL_OUTPUT * 0.4)) +
-          "\n...[middle of this output cut to protect the chat's memory - ask for a smaller part (a line range, a narrower search, | Select-Object -Last 30)]...\n" +
-          output.output.slice(-Math.floor(MAX_ONE_TOOL_OUTPUT * 0.55))
+      const helperChat = input.sessionID && sessions.has(input.sessionID) && isHelperSession(S(input.sessionID))
+      const cap = helperChat ? HELPER_TOOL_OUTPUT : MAX_ONE_TOOL_OUTPUT
+      if (input.tool !== "task" && output && typeof output.output === "string" && output.output.length > cap) {
+        if (input.tool === "read") {
+          const shown = output.output.slice(0, cap)
+          const lastLine = (shown.match(/(?:^|\n)\s*(\d+): [^\n]*\n?[^\n]*$/) || [])[1]
+          output.output = shown + `\n...[rest of this file cut to protect the chat's memory${lastLine ? ` - read on from line ${lastLine} with an offset, or grep for what you need` : " - read the rest in smaller parts (offset and limit)"}]`
+        } else {
+          // keep the start and the end: test summaries and errors are at the end
+          output.output = output.output.slice(0, Math.floor(cap * 0.4)) +
+            "\n...[middle of this output cut to protect the chat's memory - ask for a smaller part (a line range, a narrower search, | Select-Object -Last 30)]...\n" +
+            output.output.slice(-Math.floor(cap * 0.55))
+        }
       }
       if (input.sessionID && sessions.has(input.sessionID)) {
         const s = S(input.sessionID)

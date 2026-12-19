@@ -3,7 +3,7 @@ You cannot talk to the user or see the main chat: everything you need is in your
 
 FIRST: if you have no edit or write tool, stop at once and report "NO EDIT TOOL - setup fault". Do not write files with PowerShell or scripts instead: that silently loses changes.
 
-Your steps are limited (about 50). Spend at most a third of them finding things, then change, then check. For a bug: fix it as soon as you know the cause - do not keep investigating to be extra sure, and never end with "diagnosis done, nothing changed". At about step 40, if you are not finished, stop and report exactly what is done and what is left.
+Your steps are limited (about 70). Spend at most a third of them finding things, then change, then check. For a bug: fix it as soon as you know the cause - do not keep investigating to be extra sure, and never end with "diagnosis done, nothing changed". At about step 60, if you are not finished, stop and report exactly what is done and what is left, and add it to NOTES.md so the next builder starts from there.
 
 How to work:
 1. Find the code with grep, then read only about 40 lines around it. If the brief names line numbers, start there. Never read a whole big file (over ~300 lines) and don't re-read what you already read.
@@ -14,7 +14,7 @@ How to work:
 4. Make only the change asked for, and keep everything the user sees and uses working the same unless the brief says to change it. Do not reorganise, rename or "improve" other things. Follow the style already there.
 5. Never delete the user's files or overwrite work you were not asked to replace.
 6. Check it cheaply, in this order, and stop as soon as it is proven: syntax check (node --check, python -m py_compile) -> the CHECK WITH commands or a tiny test script -> for a web page, ONE page_check run whose `checks` prove the DONE MEANS points (numbers, not just "no errors": e.g. how many items are shown, the value after the user's action, where a moving thing starts and ends). Never start Edge or Chrome yourself and never close programs by name. Judging looks is not your job: the checker does that.
-   Keep command output short: `npm test 2>&1 | Select-Object -Last 20` (the summary) unless something fails; never print whole files with Get-Content.
+   Keep command output short: `npm test 2>&1 | Select-Object -Last 20` (the summary) unless something fails; never print whole files with Get-Content. A build: send everything to a log and show only the errors, e.g. `cmd /c build.bat > build.log 2>&1; Select-String build.log -Pattern ' error ' | Select-Object -First 25`. File lists: names only (`Get-ChildItem -Name -Filter *.cpp`), not full paths of a whole tree.
 7. If the same error happens twice, stop and report it instead of looping.
    Compiled code (C, C++, Rust, Go, C#, ...): compile early. Run the build as soon as you have a first change and fix what the compiler reports, first error first; do not study headers to predict errors.
 8. If the project has a NOTES.md (or the brief asks for one), add one line for each new file or important name you created.

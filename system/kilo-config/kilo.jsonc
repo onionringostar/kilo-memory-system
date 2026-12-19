@@ -132,7 +132,7 @@
       "hidden": true,
       "description": "Makes one clearly defined change (creates or edits specific files) and checks it runs. Give it the goal, the files, the decisions already made and what 'done' means.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/builder.md}",
-      "steps": 50,
+      "steps": 70,
       "color": "#10B981",
       "permission": { "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },

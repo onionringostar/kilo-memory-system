@@ -320,6 +320,18 @@ ok(/Redo it now in smaller pieces/.test(cut[0].parts[0].state.error), "a cut-off
 await h["experimental.chat.messages.transform"]({ sessionID: "bk" }, { messages: cut })
 ok((cut[0].parts[0].state.error.match(/Memory System/g) || []).length === 1, "the hint is added only once")
 
+console.log("Helper output size")
+const longFile = Array.from({ length: 900 }, (_, i) => `${i + 1}: line number ${i + 1} of a long file with some text`).join("\n")
+let ro = { output: longFile }
+await h["tool.execute.after"]({ sessionID: "bk", tool: "read", args: { filePath: "big.cpp" } }, ro)
+ok(ro.output.length < 10400 && /read on from line \d+/.test(ro.output) && ro.output.startsWith("1: line"), "a helper's long file read is cut at the end with the line to read on from")
+let bo2 = { output: "x".repeat(30000) + "\nerror C2065: tail" }
+await h["tool.execute.after"]({ sessionID: "bk", tool: "bash", args: { command: "cmd /c build.bat" } }, bo2)
+ok(bo2.output.length < 10400 && /error C2065: tail$/.test(bo2.output), "a helper's long command output keeps its end (errors) within 10,000 characters")
+let mo = { output: "y".repeat(14000) }
+await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: { command: "dir" } }, mo)
+ok(mo.output.length === 14000, "the main chat keeps the larger limit")
+
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed")
 try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {}   // Windows may still hold a file open
 process.exit(failed ? 1 : 0)
