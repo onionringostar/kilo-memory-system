@@ -271,6 +271,26 @@ const b2 = big(); b2.push(step(15))
 await h["experimental.chat.messages.transform"]({ sessionID: "th2" }, { messages: b2 })
 const firstKept = (m) => m.findIndex((x) => x.info.role === "assistant" && x.parts.some((p) => p.type === "reasoning"))
 ok(firstKept(b2) >= firstKept(b1), "the next request keeps the same start (the cut never moves back), so the prompt cache stays valid")
+// a growing chat (like a builder's): each request must start with exactly what the previous one sent,
+// except on the few requests where a cut moves (prompt cache stays valid)
+{
+  const full = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "build it" }] }]
+  const gstep = (i) => ({ info: { id: "g" + i, role: "assistant" }, parts: [{ type: "reasoning", text: "t".repeat(2500) }, { type: "tool", state: { status: "completed", input: { f: i }, output: "r".repeat(6000) + " end " + i } }] })
+  for (let i = 1; i <= 60; i++) full.push(gstep(i))
+  const ser = (m) => JSON.stringify(m.map((x) => x.parts))
+  let prev = "", breaks = 0, maxChars = 0, sent = 0, reread = 0
+  for (let n = 2; n <= full.length; n++) {
+    const req = JSON.parse(JSON.stringify(full.slice(0, n)))
+    await h["experimental.chat.messages.transform"]({ sessionID: "grow" }, { messages: req })
+    const s2 = ser(req).slice(0, -2)                     // compare everything but the closing brackets
+    if (prev && !s2.startsWith(prev)) { breaks++; let i = 0; while (prev[i] === s2[i]) i++; reread += s2.length - i } else reread += s2.length - prev.length
+    sent += s2.length
+    prev = s2; maxChars = Math.max(maxChars, s2.length)
+  }
+  ok(maxChars / 3.2 < 65536 * 0.7, `a growing chat stays under the compaction point (max about ${Math.round(maxChars / 3.2)} tokens)`)
+  ok(breaks > 0 && breaks <= 20, `the start of the chat changes only when a cut moves (${breaks} of 60 requests)`)
+  ok(reread / sent < 0.2, `the model server can reuse its cache for most of each request (${Math.round(100 * reread / sent)}% read again)`)
+}
 const o = { output: "z".repeat(50000) }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "read", args: {} }, o)
 ok(o.output.length < 16500, "a single huge tool result is cut")

@@ -368,30 +368,16 @@ function partChars(p) {
 }
 // With thinking on, the model's thinking from earlier steps was the biggest part of a helper's chat
 // (benchmark run 3: ~70-80k characters per helper, more than all file reads and command output together),
-// and it made 3 of 5 helpers compact. Old thinking is dropped first (oldest first, never the newest
-// KEEP_THINKING steps). The cut point is remembered per chat and only moves forward, so the start of the
-// chat stays the same between requests and the model server's prompt cache stays valid.
-function dropOldThinking(messages, st, budgetChars, total) {
-  const id = (m, i) => (m && m.info && m.info.id) || "#" + i
-  const assistants = []
-  messages.forEach((m, i) => { if (m && m.info && m.info.role === "assistant") assistants.push(i) })
-  const maxCut = assistants.length > KEEP_THINKING ? assistants[assistants.length - KEEP_THINKING - 1] : -1
-  let cut = st.thinkCut ? messages.findIndex((m, i) => id(m, i) === st.thinkCut) : -1
-  const thinking = messages.map((m) => (m.parts || []).filter((p) => p.type === "reasoning").reduce((n, p) => n + partChars(p), 0))
-  let after = total
-  for (let i = 0; i <= cut; i++) after -= thinking[i]
-  if (after > budgetChars) {                       // move the cut forward until well under the budget
-    while (cut < maxCut && after > budgetChars * 0.8) { cut++; after -= thinking[cut] }
-  }
-  if (cut < 0) return { total, dropped: 0 }
-  st.thinkCut = id(messages[cut], cut)
-  let dropped = 0
-  for (let i = 0; i <= cut; i++) {
-    const parts = messages[i].parts || []
-    for (let k = parts.length - 1; k >= 0; k--) if (parts[k].type === "reasoning") { parts.splice(k, 1); dropped++ }
-  }
-  return { total: after, dropped }
-}
+// and it made 3 of 5 helpers compact. When a request gets too big, old thinking is dropped first (oldest
+// first, never the newest KEEP_THINKING steps), then the middle of older tool results is cut out.
+//
+// Both use a remembered cut point (a message) that only moves forward: everything before it stays shortened
+// in every later request, and the cut moves only when the chat is over the budget, then far enough to get
+// well under it (SHRINK_TO). Between moves the start of the chat stays byte-for-byte the same, so the model
+// server's prompt cache stays valid. Shortening "just enough" on every request (the old way) changed an early
+// part of the chat each time: in Blitzkrieg run 1, 53% of helper input was re-read uncached and those steps
+// took 2.5x longer.
+const SHRINK_TO = 0.7
 
 // A write or edit that was too long for one answer arrives cut off ("JSON parsing failed") and the model
 // tends to move on without the file. Say so next to the error, every time the chat is sent.
@@ -409,29 +395,46 @@ function markCutWrites(messages) {
   return n
 }
 
+function shortenOutput(p) {
+  if (p.type !== "tool" || !p.state || p.state.status !== "completed" || typeof p.state.output !== "string") return 0
+  const o = p.state.output
+  if (o.length <= 1600) return 0
+  // keep the start and the end (errors and test results are usually at the end)
+  const keep = o.slice(0, 700) + "\n...[middle of an older result removed to save space - run the tool again if you need it]...\n" + o.slice(-500)
+  p.state.output = keep
+  return o.length - keep.length
+}
 function shrinkMessages(messages, systemChars, st = {}) {
   const budgetChars = requestBudgetChars(systemChars)
+  const id = (m, i) => (m && m.info && m.info.id) || "#" + i
+  const find = (key) => (key ? messages.findIndex((m, i) => id(m, i) === key) : -1)
+  const assistants = []
+  messages.forEach((m, i) => { if (m && m.info && m.info.role === "assistant") assistants.push(i) })
+  const maxThink = assistants.length > KEEP_THINKING ? assistants[assistants.length - KEEP_THINKING - 1] : -1
+  const maxTrim = messages.length - 2                                // never the newest message
+  let thinkCut = Math.min(find(st.thinkCut), maxThink)
+  let trimCut = Math.min(find(st.trimCut), maxTrim)
   let total = 0
   for (const m of messages) for (const p of m.parts || []) total += partChars(p)
-  const th = dropOldThinking(messages, st, budgetChars, total)
-  total = th.total
-  st.droppedThinking = th.dropped
-  if (total <= budgetChars) return 0
-  let trimmed = 0
-  const lastIdx = messages.length - 1
-  for (let i = 0; i < lastIdx && total > budgetChars; i++) {       // oldest first, never the newest message
-    for (const p of messages[i].parts || []) {
-      if (total <= budgetChars) break
-      if (p.type !== "tool" || !p.state || p.state.status !== "completed" || typeof p.state.output !== "string") continue
-      if (p.state.output.length <= 1600) continue
-      const o = p.state.output
-      // keep the start and the end (errors and test results are usually at the end)
-      const keep = o.slice(0, 700) + "\n...[middle of an older result removed to save space - run the tool again if you need it]...\n" + o.slice(-500)
-      total -= o.length - keep.length
-      p.state.output = keep
-      trimmed++
-    }
+  let dropped = 0, trimmed = 0
+  const dropThinking = (i) => {
+    const parts = messages[i].parts || []
+    for (let k = parts.length - 1; k >= 0; k--) if (parts[k].type === "reasoning") { total -= partChars(parts[k]); parts.splice(k, 1); dropped++ }
   }
+  const shorten = (i) => { for (const p of messages[i].parts || []) { const d = shortenOutput(p); if (d) { total -= d; trimmed++ } } }
+  for (let i = 0; i <= thinkCut; i++) dropThinking(i)               // exactly what the last request had
+  for (let i = 0; i <= trimCut; i++) shorten(i)
+  const before = [st.thinkCut, st.trimCut]
+  if (total > budgetChars) {
+    const target = budgetChars * SHRINK_TO
+    while (thinkCut < maxThink && total > target) dropThinking(++thinkCut)
+    while (trimCut < maxTrim && total > target) shorten(++trimCut)
+  }
+  if (thinkCut >= 0) st.thinkCut = id(messages[thinkCut], thinkCut)
+  if (trimCut >= 0) st.trimCut = id(messages[trimCut], trimCut)
+  st.droppedThinking = dropped
+  st.thinkMoved = thinkCut >= 0 && st.thinkCut !== before[0]
+  st.trimMoved = trimCut >= 0 && st.trimCut !== before[1]
   return trimmed
 }
 
@@ -677,12 +680,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
 
     "experimental.chat.messages.transform": safe("messages.transform", async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
-      const s = input && input.sessionID && sessions.has(input.sessionID) ? S(input.sessionID) : {}
+      const s = input && input.sessionID ? S(input.sessionID) : {}        // also after a Kilo restart mid-chat: the cuts must persist
       if (markCutWrites(output.messages)) log("a write was cut off (too long for one answer): told the model to redo it in pieces")
-      const before = s.thinkCut
       const n = shrinkMessages(output.messages, s.systemChars || 20000, s)
-      if (s.thinkCut && s.thinkCut !== before) log(`chat was getting big: dropped the thinking of older steps (${s.droppedThinking} parts) to avoid a compaction`)
-      if (n) log(`chat was getting too big for the model: shortened ${n} older tool result(s) for this request`)
+      if (s.thinkMoved) log(`chat was getting big: dropped the thinking of older steps (${s.droppedThinking} parts in all) to avoid a compaction`)
+      if (s.trimMoved) log(`chat was getting too big for the model: shortened older tool results (${n} in all)`)
     }),
 
     // Not wrapped in safe(): throwing here is how a command is refused (the AI sees the message).
@@ -779,6 +781,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       s.compacting = true
       s.summary = ""
       s.thinkCut = ""
+      s.trimCut = ""
       // Replace Kilo's long built-in summary format ("Objective / Work State / Next Move / Relevant Files"):
       // it is shown in the chat every time and filled the window again. Ours is short.
       const rules = read(HOME + "/system/rules/compaction.md")
