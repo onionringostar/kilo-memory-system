@@ -99,6 +99,19 @@ ok(/Added T3\./.test(r) && /Already on the list.*T2/.test(r), "a task that is al
 r = await T({ action: "start", request: "Make a recipe app with search and dark mode", items: ["recipe search", "dark mode"] })
 ok(/already saved/.test(r) && JSON.parse(read(`${P}/tasks.json`)).items.length === 3, "starting the same request again (after a compaction) adds nothing")
 
+{
+  const long = "Make the recipe app work offline. Goals:\n1: recipes load without a network\n2: search works offline\n3: STATUS.md says DONE only for goals you checked by running the app\nDeliver build.bat and ASSETS.md. " + "Keep the current look. ".repeat(6)
+  await say("s1", "coordinator", long)
+  r = await T({ action: "start", request: "Make the app work offline; deliver build.bat", items: ["offline recipes"] })
+  const saved = JSON.parse(read(`${P}/tasks.json`)).request
+  ok(saved.includes("3: STATUS.md says DONE only") && saved.includes("ASSETS.md"), "start saves the user's own message when the AI's 'word for word' copy is a summary")
+  await say("s1", "coordinator", "resume")
+  r = await T({ action: "start", request: "Make the app work offline; deliver build.bat", items: ["offline recipes"] })
+  ok(/already saved/.test(r), "...and the same summary given again after a compaction is still recognised")
+  await say("fresh-chat", "coordinator", "hello")
+  ok(/3: STATUS.md says DONE only/.test(await sysFor("fresh-chat")), "the full request is in the memory block of a new chat")
+}
+
 console.log("Memory tool")
 r = await M({ action: "save", kind: "decision", text: "Use plain HTML because the user wants no build step" })
 ok(/decisions\.md/.test(r) && /plain HTML/.test(read(`${P}/decisions.md`)), "decisions are saved with the date")

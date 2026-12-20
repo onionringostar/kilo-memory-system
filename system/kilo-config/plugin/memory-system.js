@@ -34,7 +34,7 @@ const LOG = HOME + "/system/plugin-log.txt"
 const PAGE_CHECK = HOME + "/system/tools/page-check.mjs"
 
 // How much of each memory file goes into the AI's instructions (characters).
-const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries: 2, lines: 6, helperProject: 1200, request: 2000 }
+const LIMIT = { about: 1800, project: 2800, handoff: 1800, journal: 800, entries: 2, lines: 6, helperProject: 1200, request: 5000 }
 
 // Who is who. The coordinator and solo agents talk to you; the rest are helpers.
 const HELPERS = new Set(["researcher", "builder", "checker", "general", "explore", "scout"])
@@ -798,7 +798,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         if (!isHelperSession(s)) {
           let summary = s.summary
           if (!summary) summary = await findSummary(ctx, id)
-          if ((s.toolsTotal || 0) < 3 && fs.existsSync(project.handoff)) log("compaction in a chat that had done no real work - kept the previous summary")
+          // A full summary is always saved. (After a Kilo restart the tool count starts again at 0, and run 1's
+          // newest summary was dropped for a stale one that said finished modules were "never compiled".)
+          const full = /## Goal/.test(summary || "") && /## Next step/.test(summary || "") && (summary || "").length >= 400
+          if (!full && (s.toolsTotal || 0) < 3 && fs.existsSync(project.handoff)) log("compaction in a chat that had done no real work - kept the previous summary")
           else saveHandoff(summary)
         }
         s.compacting = false
@@ -913,13 +916,20 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           const t = loadTasks(p)
           let msg = ""
           if (args.action === "start") {
+            // "Word for word" in the model's hands became a summary: Blitzkrieg run 1 saved a 594-character
+            // paraphrase of a 2,300-character request, losing its numbered goals and its STATUS.md rules, and
+            // every later compaction worked from that. When the user's own message is at hand, save that.
+            const typed = String((ctxT && ctxT.sessionID && sessions.has(ctxT.sessionID) && S(ctxT.sessionID).request) || "").trim()
+            const flat = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase()
+            const given = args.request
+            if (args.request && typed.length >= 200 && !flat(typed).includes(flat(args.request))) args.request = typed
             // The same request started again (after a compaction or "resume"): keep the list as it is.
-            if (args.request && t.items.length && taskKey(args.request) === taskKey(t.request)) {
+            if (args.request && t.items.length && [t.request, t.requestGiven].some((x) => x && taskKey(args.request) === taskKey(x))) {
               return "This request is already saved with its tasks - nothing was added. Carry on with the open tasks.\n\n" + renderTasks(p, t, false)
             }
             const open = t.items.filter((i) => i.status !== "done")
             if (open.length && args.request) msg += `Note: ${open.length} earlier task(s) were still open and are kept.\n`
-            if (args.request) { t.request = args.request.trim(); t.requestAt = stamp() }
+            if (args.request) { t.request = args.request.trim(); t.requestGiven = given !== args.request ? given : ""; t.requestAt = stamp() }
           }
           if (args.action === "start" || args.action === "add") {
             const added = [], skipped = []
