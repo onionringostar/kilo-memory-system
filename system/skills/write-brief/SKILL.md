@@ -14,7 +14,7 @@ FILES IN SCOPE: the files to read or change (or "find them - start with ...").
 WHERE: function names and line numbers, if known, so the helper reads only those parts.
 EDGE CASES: example inputs that must work afterwards.
 DO NOT TOUCH: files or areas that are out of bounds.
-ALREADY DECIDED: decisions and constraints that apply, and anything that failed before (one line each).
+ALREADY DECIDED: decisions and constraints that apply, and anything that failed before (one line each). Copy the user's own limits word for word and add none of your own: "don't download art" does not mean "don't download anything". Helpers may use the web, downloads, package managers and any tool on the PC unless the user said otherwise.
 DONE MEANS: the acceptance checks for this task - things the user would notice, each provable by a command or a page_check `checks` expression, e.g. "document.querySelectorAll('.card').length >= 8 and they are sorted by date", "after clicking Save and reloading, the edit is still there". Never only "loads with no errors". At least one check must measure the REAL result (what is shown or what the program outputs when it runs), not only the builder's own plan or data.
 NOT ALLOWED: "by design" exceptions to the user's words; tests that skip the hard case.
 CHECK WITH: the exact cheap commands that prove it (syntax check, a tiny test script, at most ONE page_check run).

@@ -101,7 +101,7 @@
       "color": "#8B5CF6",
       "permission": {
         "edit": { "*": "deny", "*.coordinator-never-writes": "allow" },
-        "bash": { "*": "deny", "git status*": "allow", "git log*": "allow", "git diff*": "allow", "dir*": "allow", "ls*": "allow", "Get-ChildItem*": "allow", "type *": "allow", "Get-Content*": "allow", "Sort-Object*": "allow", "Select-Object*": "allow", "Where-Object*": "allow", "Format-Table*": "allow", "Format-List*": "allow", "Measure-Object*": "allow", "findstr*": "allow", "Select-String*": "allow", "Get-FileHash*": "allow", "Test-Path*": "allow", "git show*": "allow", "node --check*": "allow", "python -m py_compile*": "allow", "py -m py_compile*": "allow" },
+        "bash": { "*": "deny", "git status*": "allow", "git log*": "allow", "git diff*": "allow", "dir*": "allow", "ls*": "allow", "Get-ChildItem*": "allow", "type *": "allow", "Get-Content*": "allow", "Sort-Object*": "allow", "Select-Object*": "allow", "Where-Object*": "allow", "Format-Table*": "allow", "Format-List*": "allow", "Measure-Object*": "allow", "findstr*": "allow", "Select-String*": "allow", "Get-FileHash*": "allow", "Test-Path*": "allow", "Get-Item *": "allow", "Get-Command*": "allow", "where *": "allow", "where.exe*": "allow", "Get-Location*": "allow", "Group-Object*": "allow", "git show*": "allow", "node --check*": "allow", "python -m py_compile*": "allow", "py -m py_compile*": "allow" },
         "task": { "*": "deny", "researcher": "allow", "builder": "allow", "checker": "allow" }
       }
     },
@@ -132,7 +132,7 @@
       "hidden": true,
       "description": "Makes one clearly defined change (creates or edits specific files) and checks it runs. Give it the goal, the files, the decisions already made and what 'done' means.",
       "prompt": "{file:F:/Projects/Memory System/system/agents/builder.md}",
-      "steps": 50,
+      "steps": 70,
       "color": "#10B981",
       "permission": { "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }
     },
