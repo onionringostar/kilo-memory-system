@@ -14,7 +14,9 @@ function Stop-Here($msg) { Say ""; Say $msg "Red"; Read-Host "Press Enter to clo
 
 try { $cfg = Get-ModelSettings } catch { Stop-Here $_.Exception.Message }
 $port = if ($cfg.server.port) { [int]$cfg.server.port } else { 8888 }
+$firstPort = $port            # Unsloth moves to the next free port when this one is taken, so a few after it are checked too
 $base = "http://127.0.0.1:$port"
+$keyRefused = $false
 $keyFile = Join-Path $Root "settings\unsloth-api-key.txt"
 $logDir = Join-Path $Root "system\logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -46,12 +48,39 @@ function Api($path) {
     $h = @{}; if ($k -and $k -ne "not-set-yet") { $h.Authorization = "Bearer $k" }
     return Invoke-RestMethod -Uri "$base$path" -Headers $h -TimeoutSec 5
 }
-function Loaded-Model {
-    try { $r = Api "/v1/models" } catch { return $null }
+function Loaded-Model {       # the model loaded in the server at $base, or nothing
+    try { $r = Api "/v1/models" }
+    catch {
+        if ($_.Exception.Response -and @(401, 403) -contains [int]$_.Exception.Response.StatusCode) { $script:keyRefused = $true }
+        return $null
+    }
     $all = @($r.data)
     $l = @($all | Where-Object { $_.loaded -eq $true })
     if ($l.Count -gt 0) { return $l[0] }
-    if ($all.Count -eq 1) { return $all[0] }
+    # A server that doesn't say what is loaded: its only model is the one. (One that says "not loaded" is still empty.)
+    if ($all.Count -eq 1 -and $null -eq $all[0].loaded) { return $all[0] }
+    return $null
+}
+function Use-Port([int]$p) {  # from here on, talk to the server on this port (and point Kilo at it)
+    $script:port = $p
+    $script:base = "http://127.0.0.1:$p"
+    if (-not $cfg.server) { $cfg | Add-Member -NotePropertyName server -NotePropertyValue ([pscustomobject]@{}) -Force }
+    $cfg.server | Add-Member -NotePropertyName port -NotePropertyValue $p -Force
+}
+function Busy-Ports { return @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port }) }
+# Looks for a loaded model on the usual port and the 20 after it. If there is one, that port is used from then on.
+function Find-Loaded {
+    $script:keyRefused = $false
+    $was = $port
+    $busy = Busy-Ports
+    foreach ($p in $firstPort..($firstPort + 20)) {
+        if ($busy -notcontains $p) { continue }
+        Use-Port $p
+        $f = Loaded-Model
+        # On the other ports some different program may answer: only believe it if it is clearly a loaded model.
+        if ($f -and ($p -eq $firstPort -or $f.loaded -eq $true -or (Same-Model $f.id))) { return $f }
+    }
+    Use-Port $was
     return $null
 }
 function Same-Model($id) { return $id -and ($id -eq $m.repo -or $id.EndsWith(($m.repo -split "/")[-1])) }
@@ -127,7 +156,7 @@ function Start-NInfer {
         Connect-Kilo $id $ctx ([bool]$m.vision); Open-Kilo
         Say ""; Say "You can close this window (the model keeps running in the other one)."; Start-Sleep 8; exit
     }
-    if ((Test-Answers $port) -and (Loaded-Model)) {
+    if (Find-Loaded) {
         Stop-Here "A model is running in Unsloth right now, and only one fits on the graphics card.`nClose the Unsloth app (or the other 'AI engine' window), then run Start AI again."
     }
     $dir = Find-NInfer $m
@@ -218,7 +247,7 @@ if (Test-Answers 8080) {
 }
 
 # ---- 2. Already running?
-$loaded = Loaded-Model
+$loaded = Find-Loaded
 if ($loaded -and (Same-Model $loaded.id)) {
     Say "The model is already running." "Green"
     $si = Server-Info; Connect-Kilo $loaded.id $si.ctx $si.vision; Open-Kilo
@@ -232,6 +261,13 @@ if ($loaded) {
 # ---- 3. Start it
 $unsloth = Find-Unsloth $cfg
 if (-not $unsloth) { Stop-Here "Can't find Unsloth on this PC. Install Unsloth, or put the full path to unsloth.exe under server -> unsloth in settings\models.json." }
+# Something else on the usual port (often a leftover server without a model)? Then use the next free one.
+$busy = Busy-Ports
+$free = @($firstPort..($firstPort + 20) | Where-Object { $busy -notcontains $_ })
+if ($free.Count -gt 0 -and $free[0] -ne $firstPort) {
+    Say "  Port $firstPort is in use by another program, so port $($free[0]) is used this time. Nothing for you to do." "DarkGray"
+    Use-Port $free[0]
+}
 $runArgs = @("run", "--model", $m.repo)
 if ($m.variant) { $runArgs += @("--gguf-variant", $m.variant) }
 $runArgs += @("--context-length", "$([int]$m.context)", "--port", "$port", "--disable-tools", "--api-only")
@@ -246,10 +282,16 @@ $proc = Start-Process -FilePath $unsloth -ArgumentList $runArgs -NoNewWindow -Pa
 $deadline = (Get-Date).AddMinutes(45)      # a first start may download many GB
 $loaded = $null
 $nextNote = (Get-Date).AddMinutes(2)
+$keyNote = $false
 while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
     Start-Sleep 3
-    $loaded = Loaded-Model
+    $loaded = Find-Loaded      # not only the port asked for: Unsloth may have moved to another one
     if ($loaded) { break }
+    if ($keyRefused -and -not $keyNote) {
+        $keyNote = $true
+        Say "  The AI server does not accept the saved key. When 'API Key' shows above, copy that key into" "Yellow"
+        Say "  $keyFile and save it. This window then continues by itself." "Yellow"
+    }
     if ((Get-Date) -ge $nextNote) { Say "  ...still loading (a first start downloads the model, which can take a while)" "DarkGray"; $nextNote = (Get-Date).AddMinutes(2) }
 }
 if (-not $loaded) {
