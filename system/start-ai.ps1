@@ -84,16 +84,80 @@ function Find-Loaded {
     return $null
 }
 function Same-Model($id) { return $id -and ($id -eq $m.repo -or $id.EndsWith(($m.repo -split "/")[-1])) }
+# ---- Kilo itself. It may have been updated, moved or reinstalled, so it is looked for in every place that can know.
+$kiloExeName = "kilo-desktop.exe"
+$kiloPathFile = Join-Path $Root "settings\kilo-path.txt"      # where it was last time it opened
+function Kilo-InFolder($dir) {     # the program in this folder; else in its newest "app-1.2.3" folder
+    if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return }
+    $p = Join-Path $dir $kiloExeName
+    if (Test-Path -LiteralPath $p) { $p }
+    Get-ChildItem -LiteralPath $dir -Directory -Filter "app-*" -ErrorAction SilentlyContinue |
+        Sort-Object { try { [version](($_.Name -replace '^app-', '') -replace '[^0-9.].*$', '') } catch { [version]"0.0" } } -Descending |
+        ForEach-Object { $q = Join-Path $_.FullName $kiloExeName; if (Test-Path -LiteralPath $q) { $q } }
+}
+function Kilo-Places {             # everywhere Kilo may be, best guess first
+    Kilo-InFolder (Join-Path $env:LOCALAPPDATA "KiloDesktop")
+    if (Test-Path -LiteralPath $kiloPathFile) { ([IO.File]::ReadAllText($kiloPathFile)).Trim() }
+    # what Windows knows: shortcuts (Start menu, desktop, taskbar) and the list of installed programs
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $dirs = @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("CommonPrograms"), [Environment]::GetFolderPath("Desktop"),
+                  [Environment]::GetFolderPath("CommonDesktopDirectory"), (Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned")) | Where-Object { $_ }
+        Get-ChildItem -LiteralPath $dirs -Filter "*kilo*.lnk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            $t = $shell.CreateShortcut($_.FullName).TargetPath
+            if ($t -and (Split-Path $t -Leaf) -eq $kiloExeName) { $t }
+            if ($t) { Kilo-InFolder (Split-Path $t) }
+        }
+    } catch {}
+    try {
+        foreach ($k in @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*")) {
+            Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*Kilo*" -and $_.InstallLocation } |
+                ForEach-Object { Kilo-InFolder ([string]$_.InstallLocation).Trim('"') }
+        }
+        $link = [string](Get-Item "HKCU:\Software\Classes\kilo-desktop\shell\open\command" -ErrorAction SilentlyContinue).GetValue("")
+        if ($link -match '^\s*"([^"]+\.exe)"') { $Matches[1]; Kilo-InFolder (Split-Path $Matches[1]) }
+    } catch {}
+}
+function Kilo-Search {             # last resort: look through the drives (not the Windows folder)
+    Say "  Kilo is not in its usual place. Looking through your drives, this can take a minute..." "DarkGray"
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ("$($d.DriveType)" -ne "Fixed" -or -not $d.IsReady) { continue }
+        Get-ChildItem -LiteralPath $d.RootDirectory.FullName -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notin @("Windows", '$Recycle.Bin', "System Volume Information", "Recovery") } |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter $kiloExeName -File -Recurse -Depth 6 -Force -ErrorAction SilentlyContinue } |
+            Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName }
+    }
+}
+function Kilo-Window { return @(Get-Process | Where-Object { $_.ProcessName -like "*kilo*" -and $_.MainWindowHandle -ne 0 }).Count -gt 0 }
+function Try-Kilo($exe) {          # starts it and checks that its window really appears
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { return $false }
+    Say "Opening Kilo ($exe)..." "Green"
+    try { Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ErrorAction Stop } catch { Say "  That didn't work: $($_.Exception.Message)" "Yellow"; return $false }
+    for ($i = 0; $i -lt 45; $i++) {
+        Start-Sleep 1
+        if (Kilo-Window) { [IO.File]::WriteAllText($kiloPathFile, $exe, $Utf8); return $true }
+        # started, but gone again within a few seconds: a leftover of an old version, try the next one
+        if ($i -ge 8 -and -not (Get-Process | Where-Object { $_.ProcessName -like "*kilo*" })) { break }
+    }
+    Say "  Kilo's window did not appear." "Yellow"
+    return $false
+}
 function Open-Kilo {
-    if (Get-Process | Where-Object { $_.ProcessName -like "*kilo*" -and $_.MainWindowHandle -ne 0 }) {
-        Say "Kilo is already open. Close it and open it again so it picks up the model." "Yellow"; return
+    if (Kilo-Window) { Say "Kilo is already open. Close it and open it again so it picks up the model." "Yellow"; return }
+    $tried = @()
+    foreach ($find in @({ Kilo-Places }, { Kilo-Search })) {
+        foreach ($exe in @(& $find)) {
+            if (-not $exe -or $tried -contains $exe) { continue }
+            $tried += $exe
+            if (Try-Kilo $exe) { return }
+        }
     }
-    $exe = Join-Path $env:LOCALAPPDATA "KiloDesktop\kilo-desktop.exe"
-    if (-not (Test-Path $exe)) {
-        $f = Get-ChildItem (Join-Path $env:LOCALAPPDATA "KiloDesktop") -Filter "kilo-desktop.exe" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($f) { $exe = $f.FullName } else { $exe = $null }
-    }
-    if ($exe) { Say "Opening Kilo..." "Green"; Start-Process $exe } else { Say "Now open Kilo Desktop from the Start menu." "Green" }
+    Say ""
+    Say "  Could not find Kilo by itself. Open Kilo the way you normally do, the model is ready for it." "Yellow"
+    Say "  Or drag Kilo's program (or a shortcut to it) into this window and press Enter. It is remembered from then on." "Yellow"
+    $p = "$(Read-Host '  Kilo (or just press Enter)')".Trim().Trim('"')
+    if ($p -like "*.lnk") { try { $p = (New-Object -ComObject WScript.Shell).CreateShortcut($p).TargetPath } catch {} }
+    if ($p) { [void](Try-Kilo $p) }
 }
 function Connect-Kilo($loadedId, [int]$ctx, $vision) {
     $agent = Write-KiloModels $cfg $Model $ctx $loadedId $vision

@@ -420,6 +420,22 @@ let mo = { output: "y".repeat(14000) }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: { command: "dir" } }, mo)
 ok(mo.output.length === 14000, "the main chat keeps the larger limit")
 
+console.log("Moved project folders")
+{
+  const reg = `${HOME}/memory/projects/_folders.json`, folders = () => JSON.parse(read(reg))
+  const a = path.join(tmp, "old-place", "moved-app"), b = path.join(tmp, "new-place", "moved-app"), c = path.join(tmp, "third", "moved-app")
+  fs.mkdirSync(a, { recursive: true }); fs.writeFileSync(a + "/x.txt", "x")
+  await plugin.server({ ...ctx, directory: a })
+  fs.mkdirSync(path.dirname(b)); fs.renameSync(a, b)
+  await plugin.server({ ...ctx, directory: b })
+  const mine = Object.entries(folders()).filter(([k]) => k.endsWith("/moved-app"))
+  ok(mine.length === 1 && mine[0][1] === "moved-app" && mine[0][0].includes("/new-place/"), "a project folder that was moved keeps its memory")
+  ok(/^Folder: .*new-place/m.test(read(`${HOME}/memory/projects/moved-app/memory.md`)), "...and its memory names the new folder")
+  fs.rmSync(b, { recursive: true }); fs.mkdirSync(c, { recursive: true })
+  await plugin.server({ ...ctx, directory: c })
+  ok(Object.entries(folders()).some(([k, v]) => k.includes("/third/") && v !== "moved-app"), "a new, empty folder does not inherit the memory of a deleted project")
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed")
 try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {}   // Windows may still hold a file open
 process.exit(failed ? 1 : 0)

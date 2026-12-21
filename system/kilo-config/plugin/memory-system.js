@@ -119,6 +119,17 @@ function projectFor(dir) {
   const reg = readJson(REGISTRY, {})
   const key = isGeneralDir(dir) ? "(general)" : normDir(dir).toLowerCase()
   if (reg[key]) return ensureProject(reg[key], dir, key)
+  const old = key === "(general)" ? null : movedFrom(reg, key, dir)
+  if (old) {
+    reg[key] = reg[old]
+    delete reg[old]
+    write(REGISTRY, JSON.stringify(reg, null, 2))
+    const mp = ensureProject(reg[key], dir, key)
+    const mem = read(mp.memory)
+    if (/^Folder: .*$/m.test(mem)) write(mp.memory, mem.replace(/^Folder: .*$/m, () => "Folder: " + mp.dir))
+    log(`project folder was moved: ${old} -> ${key}, kept its memory`)
+    return mp
+  }
   let slug = key === "(general)" ? "general"
     : (path.basename(normDir(dir)).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project")
   const taken = new Set(Object.values(reg))
@@ -128,6 +139,17 @@ function projectFor(dir) {
   const np = ensureProject(slug, dir, key)
   np.isNew = true
   return np
+}
+// A project folder that was moved keeps its memory: same folder name, the old place is gone, and there are
+// already files in the new place (so a brand-new empty project never inherits the memory of a deleted one).
+function movedFrom(reg, key, dir) {
+  const base = path.posix.basename(key)
+  const gone = Object.keys(reg).filter((k) => k !== "(general)" && path.posix.basename(k) === base && !fs.existsSync(k))
+  if (gone.length !== 1) return null
+  // a whole drive that is not connected says nothing about its folders
+  const drive = gone[0].match(/^[a-z]:/)
+  if (drive && !fs.existsSync(drive[0] + "/")) return null
+  try { return fs.readdirSync(normDir(dir)).length ? gone[0] : null } catch { return null }
 }
 function ensureProject(slug, dir, key) {
   const folder = PROJECTS + "/" + slug
