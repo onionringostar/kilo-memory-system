@@ -42,8 +42,13 @@ const DOC_FILE_RE = /\.(md|txt)$/i
 // A builder that has changed no file after this many tool calls is reminded to start; from NO_CHANGE_BLOCK on,
 // its reading tools are refused until it writes or edits a file (Qwen ignored "write first" in its brief).
 const NO_CHANGE_FIRST = 12, NO_CHANGE_BLOCK = 18, NO_CHANGE_LAST = 28
+// A builder that has changed something and then only looks things up again (typical after its chat was summarised)
+// is reminded every STALL_EVERY look-ups. Running a build or test counts as progress, not as looking.
+const STALL_EVERY = 25
 const READ_TOOLS = new Set(["read", "grep", "glob", "list", "codesearch"])
 const READ_ONLY_CMD_RE = /^\s*(?:cmd(?:\.exe)?\s+\/c\s+)?["']?(?:Get-Content|gc|cat|type|more|Get-ChildItem|gci|dir|ls|Select-String|sls|findstr|grep|rg|Get-Item|Test-Path|where(?:\.exe)?|Get-Command|Format-Hex|Compare-Object|Measure-Object|Write-Host\s+["']?=+|echo\s+["']?=+|\$\w+\s*=\s*["'][^"']*["']\s*;\s*(?:Get-Content|Select-String|Get-ChildItem|Test-Path))\b/i
+// Shell commands that (also) write files: listed among a helper's recorded facts, because no edit tool saw them.
+const SHELL_WRITE_RE = /\b(?:Set-Content|Add-Content|Out-File|WriteAll(?:Text|Lines|Bytes)|Move-Item|Copy-Item|Rename-Item|Remove-Item|New-Item)\b/i
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
@@ -114,6 +119,17 @@ function projectFor(dir) {
   const reg = readJson(REGISTRY, {})
   const key = isGeneralDir(dir) ? "(general)" : normDir(dir).toLowerCase()
   if (reg[key]) return ensureProject(reg[key], dir, key)
+  const old = key === "(general)" ? null : movedFrom(reg, key, dir)
+  if (old) {
+    reg[key] = reg[old]
+    delete reg[old]
+    write(REGISTRY, JSON.stringify(reg, null, 2))
+    const mp = ensureProject(reg[key], dir, key)
+    const mem = read(mp.memory)
+    if (/^Folder: .*$/m.test(mem)) write(mp.memory, mem.replace(/^Folder: .*$/m, () => "Folder: " + mp.dir))
+    log(`project folder was moved: ${old} -> ${key}, kept its memory`)
+    return mp
+  }
   let slug = key === "(general)" ? "general"
     : (path.basename(normDir(dir)).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project")
   const taken = new Set(Object.values(reg))
@@ -123,6 +139,17 @@ function projectFor(dir) {
   const np = ensureProject(slug, dir, key)
   np.isNew = true
   return np
+}
+// A project folder that was moved keeps its memory: same folder name, the old place is gone, and there are
+// already files in the new place (so a brand-new empty project never inherits the memory of a deleted one).
+function movedFrom(reg, key, dir) {
+  const base = path.posix.basename(key)
+  const gone = Object.keys(reg).filter((k) => k !== "(general)" && path.posix.basename(k) === base && !fs.existsSync(k))
+  if (gone.length !== 1) return null
+  // a whole drive that is not connected says nothing about its folders
+  const drive = gone[0].match(/^[a-z]:/)
+  if (drive && !fs.existsSync(drive[0] + "/")) return null
+  try { return fs.readdirSync(normDir(dir)).length ? gone[0] : null } catch { return null }
 }
 function ensureProject(slug, dir, key) {
   const folder = PROJECTS + "/" + slug
@@ -156,7 +183,18 @@ function rotate(file, max) {
 
 // ------------------------------------------------------------------ the task list (survives everything)
 // tasks.json is the source of truth; tasks.md is the same list for you to read in Notepad.
-function loadTasks(p) { return readJson(p.tasks, { next: 1, request: "", requestAt: "", items: [] }) }
+// Models sometimes send a task as an object or as JSON text ('{"text": "...", "status": "todo"}'): keep only the words.
+function itemText(x) {
+  let v = x
+  if (typeof v === "string" && /^\s*\{/.test(v)) { try { v = JSON.parse(v) } catch { return v.trim() } }
+  if (v && typeof v === "object") v = v.text || v.task || v.title || v.content || v.description || JSON.stringify(v)
+  return String(v == null ? "" : v).trim()
+}
+function loadTasks(p) {
+  const t = readJson(p.tasks, null) || { next: 1, request: "", requestAt: "", items: [] }
+  for (const i of t.items || (t.items = [])) i.text = itemText(i.text)
+  return t
+}
 function saveTasks(p, t) {
   write(p.tasks, JSON.stringify(t, null, 2))
   write(p.tasksView, renderTasks(p, t, true) + "\n")
@@ -194,6 +232,23 @@ function setSection(file, title, text, mode) {          // mode: "replace" | "ad
   } else body = text
   const start = m.index + m[1].length
   write(file, s.slice(0, start) + `## ${title}\n${body}\n` + s.slice(start + m[0].length - m[1].length))
+}
+// Kilo's model rarely saves the goal or status by itself: after 30 hours of work the project memory still said
+// "nothing done yet". The plugin fills both in from the task list, but never over something the AI or the user wrote.
+const AUTO_STATUS = "(automatic, from the task list) "
+function sectionBody(file, title) {
+  const m = read(file).match(new RegExp(`(?:^|\\n)## ${title}[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)`))
+  return m ? m[1].trim() : ""
+}
+function autoProjectMemory(p, t) {
+  const empty = (b) => !b || /^\([^\n]*\)$/.test(b)
+  if (t.request && empty(sectionBody(p.memory, SECTION.goal))) setSection(p.memory, SECTION.goal, oneLine(t.request, 400), "replace")
+  const now = sectionBody(p.memory, SECTION.status)
+  if (!empty(now) && !now.startsWith(AUTO_STATUS)) return
+  const done = t.items.filter((i) => i.status === "done"), open = t.items.filter((i) => i.status !== "done")
+  if (!done.length) return
+  setSection(p.memory, SECTION.status, AUTO_STATUS + `${done.length} task(s) done, ${open.length} open. Finished last: ` +
+    done.slice().sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-3).map((i) => `T${i.id} ${oneLine(i.text, 80)}`).join("; "), "replace")
 }
 function addLine(file, header, text, cap) {
   if (!fs.existsSync(file)) write(file, header + "\n\n")
@@ -348,12 +403,28 @@ function outputReserve(w) { return Math.min(16384, Math.floor(w / 4)) }
 // in a helper costs minutes and loses detail, so requests are kept a little under that point.
 const COMPACT_AT = 0.70
 const KEEP_THINKING = 2                // the newest assistant messages keep their thinking
-function requestBudgetChars(systemChars) {
+function requestBudgetChars(systemChars, st = {}) {
   const w = windowTokens()
   const byCompaction = Math.floor(w * (COMPACT_AT - 0.08))
   const byOutput = w - outputReserve(w)
-  const tokens = Math.min(byCompaction, byOutput) - TOOL_DEFS_TOKENS - Math.ceil((systemChars || 0) / CHARS_PER_TOKEN)
-  return Math.max(12000, tokens * CHARS_PER_TOKEN)
+  const fixed = st.fixedTokens || TOOL_DEFS_TOKENS + Math.ceil((systemChars || 0) / CHARS_PER_TOKEN)
+  return Math.max(12000, (Math.min(byCompaction, byOutput) - fixed) * (st.charsPerToken || CHARS_PER_TOKEN))
+}
+// Code and logs measured 2.4-2.9 characters per token, prose 3.3 and more, so one fixed number let 14 of 22
+// builder chats run into a compaction. The model server reports the real size of every request: compare the last
+// one with the characters that were sent, and use this chat's own numbers from then on (any model, any tokenizer).
+function calibrate(messages, st, systemChars) {
+  const last = [...messages].reverse().find((m) => m && m.info && m.info.role === "assistant" && !m.info.summary && m.info.tokens && m.info.time && m.info.time.completed)
+  if (!last || !st.sentChars || last.info.id === st.measured || last.info.id === st.sentAfter) return
+  const k = last.info.tokens, real = (k.input || 0) + ((k.cache && k.cache.read) || 0) + ((k.cache && k.cache.write) || 0)
+  st.measured = last.info.id
+  if (real < 500) return
+  // the first request of a chat is nearly all system prompt and tool descriptions: that part never changes
+  if (!st.fixedTokens) {
+    st.fixedTokens = st.sentChars < 20000 ? Math.max(1000, Math.round(real - st.sentChars / CHARS_PER_TOKEN))
+      : TOOL_DEFS_TOKENS + Math.ceil((systemChars || 0) / CHARS_PER_TOKEN)
+  }
+  if (st.sentChars >= 20000 && real > st.fixedTokens) st.charsPerToken = Math.min(4.5, Math.max(1.8, st.sentChars / (real - st.fixedTokens)))
 }
 function partChars(p) {
   if (!p) return 0
@@ -377,7 +448,7 @@ function partChars(p) {
 // server's prompt cache stays valid. Shortening "just enough" on every request (the old way) changed an early
 // part of the chat each time: in Blitzkrieg run 1, 53% of helper input was re-read uncached and those steps
 // took 2.5x longer.
-const SHRINK_TO = 0.7
+const SHRINK_TO = 0.6
 
 // A write or edit that was too long for one answer arrives cut off ("JSON parsing failed") and the model
 // tends to move on without the file. Say so next to the error, every time the chat is sent.
@@ -395,25 +466,35 @@ function markCutWrites(messages) {
   return n
 }
 
-function shortenOutput(p) {
+function shortenOutput(p, bare) {
   if (p.type !== "tool" || !p.state || p.state.status !== "completed" || typeof p.state.output !== "string") return 0
   const o = p.state.output
+  if (bare) {
+    if (o.length <= 400) return 0
+    p.state.output = o.slice(0, 120) + "\n...[old result removed to save space - run the tool again if you need it]...\n" + o.slice(-120)
+    return o.length - p.state.output.length
+  }
   if (o.length <= 1600) return 0
   // keep the start and the end (errors and test results are usually at the end)
   const keep = o.slice(0, 700) + "\n...[middle of an older result removed to save space - run the tool again if you need it]...\n" + o.slice(-500)
   p.state.output = keep
   return o.length - keep.length
 }
+// Three cuts, each a message id in st: thinkCut (thinking gone up to here), trimCut (long results shortened to
+// start + end) and bareCut (only a line at the start and end left). The newest KEEP_WHOLE messages keep their
+// results whole unless nothing else is left to cut: they are what the model is working with right now.
+const KEEP_WHOLE = 5
+const CUT_CHUNK = 6
 function shrinkMessages(messages, systemChars, st = {}) {
-  const budgetChars = requestBudgetChars(systemChars)
+  calibrate(messages, st, systemChars)
+  const budgetChars = requestBudgetChars(systemChars, st)
   const id = (m, i) => (m && m.info && m.info.id) || "#" + i
   const find = (key) => (key ? messages.findIndex((m, i) => id(m, i) === key) : -1)
   const assistants = []
   messages.forEach((m, i) => { if (m && m.info && m.info.role === "assistant") assistants.push(i) })
   const maxThink = assistants.length > KEEP_THINKING ? assistants[assistants.length - KEEP_THINKING - 1] : -1
   const maxTrim = messages.length - 2                                // never the newest message
-  let thinkCut = Math.min(find(st.thinkCut), maxThink)
-  let trimCut = Math.min(find(st.trimCut), maxTrim)
+  const cut = { think: Math.min(find(st.thinkCut), maxThink), trim: Math.min(find(st.trimCut), maxTrim), bare: Math.min(find(st.bareCut), maxTrim) }
   let total = 0
   for (const m of messages) for (const p of m.parts || []) total += partChars(p)
   let dropped = 0, trimmed = 0
@@ -421,20 +502,27 @@ function shrinkMessages(messages, systemChars, st = {}) {
     const parts = messages[i].parts || []
     for (let k = parts.length - 1; k >= 0; k--) if (parts[k].type === "reasoning") { total -= partChars(parts[k]); parts.splice(k, 1); dropped++ }
   }
-  const shorten = (i) => { for (const p of messages[i].parts || []) { const d = shortenOutput(p); if (d) { total -= d; trimmed++ } } }
-  for (let i = 0; i <= thinkCut; i++) dropThinking(i)               // exactly what the last request had
-  for (let i = 0; i <= trimCut; i++) shorten(i)
-  const before = [st.thinkCut, st.trimCut]
-  if (total > budgetChars) {
+  const shorten = (i, bare) => { for (const p of messages[i].parts || []) { const d = shortenOutput(p, bare); if (d) { total -= d; trimmed++ } } }
+  for (let i = 0; i <= cut.think; i++) dropThinking(i)               // exactly what the last request had
+  for (let i = 0; i <= cut.trim; i++) shorten(i)
+  for (let i = 0; i <= cut.bare; i++) shorten(i, true)
+  const before = { ...cut }
+  // A long chat can reach the point where little is left to cut. Moving the cuts a step on every request would then
+  // cost the cache each time for almost nothing: wait until a few messages can go at once, or the chat really is full.
+  const worthIt = maxTrim - KEEP_WHOLE - cut.trim >= CUT_CHUNK || maxThink - cut.think >= CUT_CHUNK || total > budgetChars * 1.05
+  if (total > budgetChars && worthIt) {
     const target = budgetChars * SHRINK_TO
-    while (thinkCut < maxThink && total > target) dropThinking(++thinkCut)
-    while (trimCut < maxTrim && total > target) shorten(++trimCut)
+    while (cut.think < maxThink && total > target) dropThinking(++cut.think)
+    while (cut.trim < maxTrim - KEEP_WHOLE && total > target) shorten(++cut.trim)
+    while (cut.bare < cut.trim - KEEP_WHOLE && total > target) shorten(++cut.bare, true)
+    while (cut.trim < maxTrim && total > target) shorten(++cut.trim)               // last resort
   }
-  if (thinkCut >= 0) st.thinkCut = id(messages[thinkCut], thinkCut)
-  if (trimCut >= 0) st.trimCut = id(messages[trimCut], trimCut)
+  for (const k of ["think", "trim", "bare"]) if (cut[k] >= 0) st[k + "Cut"] = id(messages[cut[k]], cut[k])
   st.droppedThinking = dropped
-  st.thinkMoved = thinkCut >= 0 && st.thinkCut !== before[0]
-  st.trimMoved = trimCut >= 0 && st.trimCut !== before[1]
+  st.thinkMoved = cut.think > before.think
+  st.trimMoved = cut.trim > before.trim || cut.bare > before.bare
+  st.sentChars = total
+  st.sentAfter = assistants.length ? id(messages[assistants[assistants.length - 1]], 0) : ""
   return trimmed
 }
 
@@ -527,13 +615,43 @@ const server = async (ctx) => {
   const S = (id) => { if (!sessions.has(id)) sessions.set(id, {}); return sessions.get(id) }
   const isHelperAgent = (agent) => !!agent && (HELPERS.has(agent) || agentModes[agent] === "subagent")
   const isHelperSession = (s) => !!(s.child || isHelperAgent(s.agent))
+  // What a helper really did, recorded here and not taken from its report. After its chat was summarised a builder often
+  // reports "no files were changed this session" although it changed ten: the next one then starts from a wrong picture.
+  const shortPath = (abs) => { const rel = path.relative(normDir(dir), abs).replace(/\\/g, "/"); return rel && !rel.startsWith("..") ? rel : win(abs) }
+  function recordCommand(s, args, output) {
+    const command = String((args && args.command) || "")
+    if (!command || (READ_ONLY_CMD_RE.test(command) && !SHELL_WRITE_RE.test(command))) return false
+    const code = output && output.metadata && output.metadata.exit
+    const said = (String((output && output.output) || "").match(/\b(?:EXIT(?:CODE)?|exit code)\s*[:=]\s*(-?\d+)/i) || [])[1]
+    s.ran = (s.ran || []).concat({ command: oneLine(command, 140), exit: said !== undefined ? said : code, at: s.toolsTotal || 0, writes: SHELL_WRITE_RE.test(command) }).slice(-40)
+    return true
+  }
+  function helperFacts(id) {
+    const s = sessions.get(id)
+    if (!s) return ""
+    const files = [...(sessionEdits.get(id) || [])], ran = s.ran || [], out = []
+    out.push(files.length ? `Files changed with the edit/write tools (${files.length}): ${files.slice(0, 25).map(shortPath).join(", ")}${files.length > 25 ? ", ..." : ""}`
+      : "Files changed with the edit/write tools: none")
+    const wrote = ran.filter((r) => r.writes).slice(-3), runs = ran.filter((r) => !r.writes).slice(-4)
+    const show = (r) => `\`${r.command}\`${r.exit !== undefined && r.exit !== null ? ` -> exit ${r.exit}` : ""}`
+    if (wrote.length) out.push("Shell commands that may have written files: " + wrote.map(show).join("; "))
+    if (runs.length) out.push("Last commands run: " + runs.map(show).join("; "))
+    if (files.length && s.lastEditAt && !ran.some((r) => !r.writes && r.at > s.lastEditAt)) out.push("Nothing was run after the last file change, so that change is untested.")
+    return out.map((l) => "- " + l).join("\n")
+  }
   const readingBlocked = (s, id, tool, args) => {
     if (s.agent !== "builder" || (s.toolsTotal || 0) < NO_CHANGE_BLOCK || (sessionEdits.get(id) || new Set()).size) return false
     if (READ_TOOLS.has(tool)) return true
     return tool === "bash" && !!args && typeof args.command === "string" && READ_ONLY_CMD_RE.test(args.command)
   }
   const noChangeNudge = (s, id, tool) => {
-    if (s.agent !== "builder" || EDIT_TOOLS.has(tool) || (sessionEdits.get(id) || new Set()).size) return ""
+    if (s.agent !== "builder" || EDIT_TOOLS.has(tool)) return ""
+    const changed = sessionEdits.get(id) || new Set()
+    if (changed.size) {
+      if (!s.lookups || s.lookups % STALL_EVERY) return ""
+      return `\n\n[Memory System: ${s.lookups} look-ups in a row since your last change or run. You have already changed: ` +
+        `${[...changed].slice(-8).map(shortPath).join(", ")}. Write down in one or two lines what you have concluded, make the next change, then run the build or check.]`
+    }
     if (s.toolsTotal === NO_CHANGE_FIRST) return `\n\n[Memory System: ${s.toolsTotal} tool calls and no file changed yet. Stop investigating now: ` +
       "make the first, smallest change toward DONE MEANS, then run the build or check and let its errors show what to fix next. " +
       "If something really blocks every change, stop and report the blocker and what you found.]"
@@ -655,6 +773,9 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       // our own "carry on" message: recognised by its exact text, so a message you type is never swallowed
       if (s.nudgePending && s.nudgeText && text === s.nudgeText) { s.nudgePending = false; return }
       s.nudgePending = false
+      s.compacting = false                               // a summary that failed or was stopped must not switch the memory off
+      if (!text && isHelperSession(s)) return            // Kilo's own "continue" after a summary: the helper's job goes on
+      if (text && isHelperSession(s)) s.brief = text
       s.nudges = 0; s.aborted = false; s.compactedRun = false; s.nudgedCompaction = false; s.toolsSinceCompact = 0
       s.todos = []; s.lastText = ""; s.thoughtTooLong = false; s.tasksTouched = false; s.waitingBg = 0
       if (text) {
@@ -673,14 +794,23 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       if (s.compacting) return
       // Built once per chat and reused unchanged, so the model server's prompt cache stays valid.
       // Rebuilt after compaction and after the AI saves memory or changes the task list.
-      if (!s.snapshot) s.snapshot = memoryBlock(project, isHelperSession(s))
+      if (!s.snapshot) {
+        s.snapshot = memoryBlock(project, isHelperSession(s))
+        // A helper whose chat was summarised gets its brief back word for word, and what it already did.
+        if (s.compactedRun && isHelperSession(s) && s.brief) s.snapshot += "\n\n<your-job>\nYour earlier chat was summarised to save space. You are still on the SAME job, and everything below is yours.\n\n" +
+          "## Your brief, word for word\n" + clip(s.brief, LIMIT.request, project.reports) +
+          "\n\n## What you have already done (recorded by the system - count it as your own work in your report)\n" + helperFacts(id) + "\n</your-job>"
+      }
       output.system.push(s.snapshot)
       s.systemChars = (output.system || []).reduce((n, x) => n + String(x || "").length, 0)
     }),
 
     "experimental.chat.messages.transform": safe("messages.transform", async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
-      const s = input && input.sessionID ? S(input.sessionID) : {}        // also after a Kilo restart mid-chat: the cuts must persist
+      // Kilo calls this hook with an EMPTY input (checked on 7.8.40): the chat's id is only in the messages. Without
+      // it the cuts were forgotten after every request, and the model server had to re-read the chat each time.
+      const id = (input && input.sessionID) || (output.messages.find((m) => m && m.info && m.info.sessionID) || { info: {} }).info.sessionID
+      const s = id ? S(id) : {}
       if (markCutWrites(output.messages)) log("a write was cut off (too long for one answer): told the model to redo it in pieces")
       const n = shrinkMessages(output.messages, s.systemChars || 20000, s)
       if (s.thinkMoved) log(`chat was getting big: dropped the thinking of older steps (${s.droppedThinking} parts in all) to avoid a compaction`)
@@ -723,11 +853,14 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         const s = S(input.sessionID)
         s.toolsSinceCompact = (s.toolsSinceCompact || 0) + 1
         s.toolsTotal = (s.toolsTotal || 0) + 1
+        const ranSomething = input.tool === "bash" && recordCommand(s, input.args, output)
+        s.lookups = ranSomething || EDIT_TOOLS.has(input.tool) ? 0 : (s.lookups || 0) + 1
+        if (EDIT_TOOLS.has(input.tool)) s.lastEditAt = s.toolsTotal
         if (input.tool === "tasks") s.tasksTouched = true
         // A builder that only looks around runs out of steps with nothing to show (seen: 50 steps of reading,
         // then the same again after a re-send). Remind it, inside its own chat, to start changing things.
         const nudge = noChangeNudge(s, input.sessionID, input.tool)
-        if (nudge && output && typeof output.output === "string") { output.output += nudge; log(`builder had changed nothing after ${s.toolsTotal} tool calls: reminded it to start`) }
+        if (nudge && output && typeof output.output === "string") { output.output += nudge; log(`builder kept looking without changing anything (${s.toolsTotal} tool calls): reminded it`) }
       }
       if (input.tool === "task" && input.args) {
         const agent = String(input.args.subagent_type || "helper")
@@ -738,8 +871,14 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           if (input.sessionID && sessions.has(input.sessionID)) S(input.sessionID).waitingBg = Date.now()
           log("a helper was started in the background (the real result will not be saved as a report)")
         } else {
-          const file = saveReport(agent, input.args.prompt || input.args.description || "", out)
           const kid = (out.match(/<task id="(ses_[^"]+)"/) || [])[1] || (output && output.metadata && (output.metadata.sessionId || output.metadata.sessionID)) || ""
+          const facts = agent === "builder" && kid ? helperFacts(kid) : ""
+          const empty = !out.replace(/<[^>]*>/g, "").trim()
+          const lastWords = empty && kid && sessions.has(kid) ? oneLine(S(kid).lastText, 600) : ""
+          const recorded = (empty ? "\n\n[Memory System: this helper stopped WITHOUT a report." + (lastWords ? ` The last thing it wrote: "${lastWords}"` : "") +
+            " Its work so far is still there: check the state, then send a fresh helper with only what is left.]" : "") +
+            (facts ? "\n\n[Memory System - recorded while this builder worked. Where its report says something else, this is right:\n" + facts + "]" : "")
+          const file = saveReport(agent, input.args.prompt || input.args.description || "", out + recorded)
           noteHelperOnTask(agent, out, kid ? sessionEdits.get(kid) : undefined)
           if (agent === "builder" && NO_EDIT_RE.test(out) && output && typeof output.output === "string") {
             log("SETUP FAULT: a builder reported it had no edit/write tool")
@@ -752,6 +891,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               `\n...[the middle of this report was left out to keep the chat small - the full report is saved in ${win(file)}; read it only if you need it]...\n` +
               out.slice(-700)
           }
+          if (recorded && output && typeof output.output === "string") output.output += recorded
           const warn = (agent === "builder" || agent === "checker") ? reportWarnings(agent, out) : ""
           if (warn && output && typeof output.output === "string") { output.output += warn; log(`warning words in a ${agent} report`) }
         }
@@ -782,9 +922,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       s.summary = ""
       s.thinkCut = ""
       s.trimCut = ""
+      s.bareCut = ""
       // Replace Kilo's long built-in summary format ("Objective / Work State / Next Move / Relevant Files"):
       // it is shown in the chat every time and filled the window again. Ours is short.
-      const rules = read(HOME + "/system/rules/compaction.md")
+      // A helper needs other things kept than the main chat: its findings, exact places and what it has changed.
+      const rules = (isHelperSession(s) && read(HOME + "/system/rules/compaction-helper.md")) || read(HOME + "/system/rules/compaction.md")
       if (rules) output.prompt = rules
     }),
 
@@ -907,7 +1049,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         args: {
           action: z.enum(["start", "add", "update", "show", "clear_done"]),
           request: z.string().optional().describe("start only: the user's request, word for word"),
-          items: z.array(z.string()).optional().describe("start/add: one short task per requirement"),
+          items: z.array(z.string()).optional().describe("start/add: one short task per requirement, as plain sentences (not JSON)"),
           id: z.number().optional().describe("update: task number, e.g. 3 for T3"),
           status: z.enum(["todo", "doing", "done", "blocked"]).optional(),
           note: z.string().optional().describe("update: short note - evidence for done, reason for blocked"),
@@ -933,7 +1075,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           }
           if (args.action === "start" || args.action === "add") {
             const added = [], skipped = []
-            for (const text of (args.items || []).map((x) => String(x).trim()).filter(Boolean)) {
+            for (const text of (args.items || []).map(itemText).filter(Boolean)) {
               const k = taskKey(text)
               const twin = t.items.find((i) => i.status !== "done" && taskKey(i.text) === k)
               if (twin || !k) { if (twin) skipped.push("T" + twin.id); continue }
@@ -949,7 +1091,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
             if (args.status === "doing" && item.status !== "doing") {
               item.attempts = (item.attempts || 0) + 1
               if (item.attempts > MAX_ATTEMPTS) {
+                const why = item.note
                 item.status = "blocked"
+                addLine(p.lessons, `# Lessons: ${p.name}\n(newest last - what failed and why, so it is not repeated)`,
+                  `- ${today()}: "${oneLine(item.text, 150)}" failed ${MAX_ATTEMPTS} times${why ? `; last note: ${oneLine(why, 220)}` : ""}`, 60)
                 item.note = `tried ${MAX_ATTEMPTS} times without passing - needs the user's decision`
                 saveTasks(p, t); refresh(ctxT); touched()
                 return `T${item.id} has already been tried ${MAX_ATTEMPTS} times, so it is now BLOCKED. Do not try again. ` +
@@ -975,6 +1120,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
             if (!t.items.length) { t.request = ""; t.requestAt = "" }
             msg = `Archived ${done.length} finished task(s).`
           }
+          if (args.action !== "show") autoProjectMemory(p, t)
           saveTasks(p, t)
           if (args.action !== "show") { refresh(ctxT); touched() }
           return (msg ? msg + "\n\n" : "") + renderTasks(p, t, args.action === "show")

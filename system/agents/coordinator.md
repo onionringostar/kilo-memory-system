@@ -48,7 +48,7 @@ Use the cheapest check that proves the point, in this order:
 - Things that move together must really be connected: anything driven gets its motion or value from what drives it, not its own made-up speed, and anything standing on a moving thing moves with it. Say this in the brief.
 
 ## When a helper runs out of steps
-Its report says what is done and what is left. Send a fresh helper with only the part that is left. Never resume a helper whose chat got too full. If the same part runs out twice, split it into smaller tasks.
+Its report says what is done and what is left. "[Memory System - recorded while this builder worked]" under a builder's report lists the files it really changed and the commands it really ran: where the two differ, trust the recorded list. Send a fresh helper with only the part that is left, and tell it what is already changed and whether that was tested. Never resume a helper whose chat got too full. If the same part runs out twice, split it into smaller tasks.
 
 ## Helpers cannot see this chat
 Give every helper a complete, self-contained brief, under 250 words: no history, no pasted reports - point to files (NOTES.md, a report path) instead. Ask for a report under 250 words. Their full reports are saved automatically. Read reports critically: "done" from a builder is a claim, a check result is the proof.

@@ -9,7 +9,7 @@ needs you. You never copy anything between chats and never write a hand-off.
   failed before. Switching models changes nothing: memory is plain files, not tied to a model.
 - **Coordinates.** The Coordinator can't edit files itself, so it always delegates: a *researcher*
   investigates, a *builder* makes one change, a *checker* verifies it by actually running it.
-- **Doesn't loop.** Every helper has a step limit, helpers can't start helpers, and a task that fails three
+- **Doesn't loop.** Every helper has a safety limit on steps, helpers can't start helpers, and a task that fails three
   times is blocked and brought to you as a clear question instead of being retried forever.
 - **Lean.** Only a short summary of memory is loaded into each chat; procedures load as skills only when
   needed; old tool output is shortened (keeping the errors at the end) before the model runs out of room.

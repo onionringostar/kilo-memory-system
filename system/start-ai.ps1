@@ -14,7 +14,9 @@ function Stop-Here($msg) { Say ""; Say $msg "Red"; Read-Host "Press Enter to clo
 
 try { $cfg = Get-ModelSettings } catch { Stop-Here $_.Exception.Message }
 $port = if ($cfg.server.port) { [int]$cfg.server.port } else { 8888 }
+$firstPort = $port            # Unsloth moves to the next free port when this one is taken, so a few after it are checked too
 $base = "http://127.0.0.1:$port"
+$keyRefused = $false
 $keyFile = Join-Path $Root "settings\unsloth-api-key.txt"
 $logDir = Join-Path $Root "system\logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -46,25 +48,116 @@ function Api($path) {
     $h = @{}; if ($k -and $k -ne "not-set-yet") { $h.Authorization = "Bearer $k" }
     return Invoke-RestMethod -Uri "$base$path" -Headers $h -TimeoutSec 5
 }
-function Loaded-Model {
-    try { $r = Api "/v1/models" } catch { return $null }
+function Loaded-Model {       # the model loaded in the server at $base, or nothing
+    try { $r = Api "/v1/models" }
+    catch {
+        if ($_.Exception.Response -and @(401, 403) -contains [int]$_.Exception.Response.StatusCode) { $script:keyRefused = $true }
+        return $null
+    }
     $all = @($r.data)
     $l = @($all | Where-Object { $_.loaded -eq $true })
     if ($l.Count -gt 0) { return $l[0] }
-    if ($all.Count -eq 1) { return $all[0] }
+    # A server that doesn't say what is loaded: its only model is the one. (One that says "not loaded" is still empty.)
+    if ($all.Count -eq 1 -and $null -eq $all[0].loaded) { return $all[0] }
+    return $null
+}
+function Use-Port([int]$p) {  # from here on, talk to the server on this port (and point Kilo at it)
+    $script:port = $p
+    $script:base = "http://127.0.0.1:$p"
+    if (-not $cfg.server) { $cfg | Add-Member -NotePropertyName server -NotePropertyValue ([pscustomobject]@{}) -Force }
+    $cfg.server | Add-Member -NotePropertyName port -NotePropertyValue $p -Force
+}
+function Busy-Ports { return @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port }) }
+# Looks for a loaded model on the usual port and the 20 after it. If there is one, that port is used from then on.
+function Find-Loaded {
+    $script:keyRefused = $false
+    $was = $port
+    $busy = Busy-Ports
+    foreach ($p in $firstPort..($firstPort + 20)) {
+        if ($busy -notcontains $p) { continue }
+        Use-Port $p
+        $f = Loaded-Model
+        # On the other ports some different program may answer: only believe it if it is clearly a loaded model.
+        if ($f -and ($p -eq $firstPort -or $f.loaded -eq $true -or (Same-Model $f.id))) { return $f }
+    }
+    Use-Port $was
     return $null
 }
 function Same-Model($id) { return $id -and ($id -eq $m.repo -or $id.EndsWith(($m.repo -split "/")[-1])) }
+# ---- Kilo itself. It may have been updated, moved or reinstalled, so it is looked for in every place that can know.
+$kiloExeName = "kilo-desktop.exe"
+$kiloPathFile = Join-Path $Root "settings\kilo-path.txt"      # where it was last time it opened
+function Kilo-InFolder($dir) {     # the program in this folder; else in its newest "app-1.2.3" folder
+    if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return }
+    $p = Join-Path $dir $kiloExeName
+    if (Test-Path -LiteralPath $p) { $p }
+    Get-ChildItem -LiteralPath $dir -Directory -Filter "app-*" -ErrorAction SilentlyContinue |
+        Sort-Object { try { [version](($_.Name -replace '^app-', '') -replace '[^0-9.].*$', '') } catch { [version]"0.0" } } -Descending |
+        ForEach-Object { $q = Join-Path $_.FullName $kiloExeName; if (Test-Path -LiteralPath $q) { $q } }
+}
+function Kilo-Places {             # everywhere Kilo may be, best guess first
+    Kilo-InFolder (Join-Path $env:LOCALAPPDATA "KiloDesktop")
+    if (Test-Path -LiteralPath $kiloPathFile) { ([IO.File]::ReadAllText($kiloPathFile)).Trim() }
+    # what Windows knows: shortcuts (Start menu, desktop, taskbar) and the list of installed programs
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $dirs = @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("CommonPrograms"), [Environment]::GetFolderPath("Desktop"),
+                  [Environment]::GetFolderPath("CommonDesktopDirectory"), (Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned")) | Where-Object { $_ }
+        Get-ChildItem -LiteralPath $dirs -Filter "*kilo*.lnk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            $t = $shell.CreateShortcut($_.FullName).TargetPath
+            if ($t -and (Split-Path $t -Leaf) -eq $kiloExeName) { $t }
+            if ($t) { Kilo-InFolder (Split-Path $t) }
+        }
+    } catch {}
+    try {
+        foreach ($k in @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*")) {
+            Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*Kilo*" -and $_.InstallLocation } |
+                ForEach-Object { Kilo-InFolder ([string]$_.InstallLocation).Trim('"') }
+        }
+        $link = [string](Get-Item "HKCU:\Software\Classes\kilo-desktop\shell\open\command" -ErrorAction SilentlyContinue).GetValue("")
+        if ($link -match '^\s*"([^"]+\.exe)"') { $Matches[1]; Kilo-InFolder (Split-Path $Matches[1]) }
+    } catch {}
+}
+function Kilo-Search {             # last resort: look through the drives (not the Windows folder)
+    Say "  Kilo is not in its usual place. Looking through your drives, this can take a minute..." "DarkGray"
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ("$($d.DriveType)" -ne "Fixed" -or -not $d.IsReady) { continue }
+        Get-ChildItem -LiteralPath $d.RootDirectory.FullName -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notin @("Windows", '$Recycle.Bin', "System Volume Information", "Recovery") } |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter $kiloExeName -File -Recurse -Depth 6 -Force -ErrorAction SilentlyContinue } |
+            Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName }
+    }
+}
+function Kilo-Window { return @(Get-Process | Where-Object { $_.ProcessName -like "*kilo*" -and $_.MainWindowHandle -ne 0 }).Count -gt 0 }
+function Try-Kilo($exe) {          # starts it and checks that its window really appears
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { return $false }
+    Say "Opening Kilo ($exe)..." "Green"
+    try { Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ErrorAction Stop } catch { Say "  That didn't work: $($_.Exception.Message)" "Yellow"; return $false }
+    for ($i = 0; $i -lt 45; $i++) {
+        Start-Sleep 1
+        if (Kilo-Window) { [IO.File]::WriteAllText($kiloPathFile, $exe, $Utf8); return $true }
+        # started, but gone again within a few seconds: a leftover of an old version, try the next one
+        if ($i -ge 8 -and -not (Get-Process | Where-Object { $_.ProcessName -like "*kilo*" })) { break }
+    }
+    Say "  Kilo's window did not appear." "Yellow"
+    return $false
+}
 function Open-Kilo {
-    if (Get-Process | Where-Object { $_.ProcessName -like "*kilo*" -and $_.MainWindowHandle -ne 0 }) {
-        Say "Kilo is already open. Close it and open it again so it picks up the model." "Yellow"; return
+    if (Kilo-Window) { Say "Kilo is already open. Close it and open it again so it picks up the model." "Yellow"; return }
+    $tried = @()
+    foreach ($find in @({ Kilo-Places }, { Kilo-Search })) {
+        foreach ($exe in @(& $find)) {
+            if (-not $exe -or $tried -contains $exe) { continue }
+            $tried += $exe
+            if (Try-Kilo $exe) { return }
+        }
     }
-    $exe = Join-Path $env:LOCALAPPDATA "KiloDesktop\kilo-desktop.exe"
-    if (-not (Test-Path $exe)) {
-        $f = Get-ChildItem (Join-Path $env:LOCALAPPDATA "KiloDesktop") -Filter "kilo-desktop.exe" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($f) { $exe = $f.FullName } else { $exe = $null }
-    }
-    if ($exe) { Say "Opening Kilo..." "Green"; Start-Process $exe } else { Say "Now open Kilo Desktop from the Start menu." "Green" }
+    Say ""
+    Say "  Could not find Kilo by itself. Open Kilo the way you normally do, the model is ready for it." "Yellow"
+    Say "  Or drag Kilo's program (or a shortcut to it) into this window and press Enter. It is remembered from then on." "Yellow"
+    $p = "$(Read-Host '  Kilo (or just press Enter)')".Trim().Trim('"')
+    if ($p -like "*.lnk") { try { $p = (New-Object -ComObject WScript.Shell).CreateShortcut($p).TargetPath } catch {} }
+    if ($p) { [void](Try-Kilo $p) }
 }
 function Connect-Kilo($loadedId, [int]$ctx, $vision) {
     $agent = Write-KiloModels $cfg $Model $ctx $loadedId $vision
@@ -127,7 +220,7 @@ function Start-NInfer {
         Connect-Kilo $id $ctx ([bool]$m.vision); Open-Kilo
         Say ""; Say "You can close this window (the model keeps running in the other one)."; Start-Sleep 8; exit
     }
-    if ((Test-Answers $port) -and (Loaded-Model)) {
+    if (Find-Loaded) {
         Stop-Here "A model is running in Unsloth right now, and only one fits on the graphics card.`nClose the Unsloth app (or the other 'AI engine' window), then run Start AI again."
     }
     $dir = Find-NInfer $m
@@ -218,7 +311,7 @@ if (Test-Answers 8080) {
 }
 
 # ---- 2. Already running?
-$loaded = Loaded-Model
+$loaded = Find-Loaded
 if ($loaded -and (Same-Model $loaded.id)) {
     Say "The model is already running." "Green"
     $si = Server-Info; Connect-Kilo $loaded.id $si.ctx $si.vision; Open-Kilo
@@ -232,21 +325,37 @@ if ($loaded) {
 # ---- 3. Start it
 $unsloth = Find-Unsloth $cfg
 if (-not $unsloth) { Stop-Here "Can't find Unsloth on this PC. Install Unsloth, or put the full path to unsloth.exe under server -> unsloth in settings\models.json." }
+# Something else on the usual port (often a leftover server without a model)? Then use the next free one.
+$busy = Busy-Ports
+$free = @($firstPort..($firstPort + 20) | Where-Object { $busy -notcontains $_ })
+if ($free.Count -gt 0 -and $free[0] -ne $firstPort) {
+    Say "  Port $firstPort is in use by another program, so port $($free[0]) is used this time. Nothing for you to do." "DarkGray"
+    Use-Port $free[0]
+}
 $runArgs = @("run", "--model", $m.repo)
 if ($m.variant) { $runArgs += @("--gguf-variant", $m.variant) }
 $runArgs += @("--context-length", "$([int]$m.context)", "--port", "$port", "--disable-tools", "--api-only")
 if ($m.extra) { $runArgs += @($m.extra) }
 # Against overthinking: a hard cap on the model's thinking (tokens), unless "extra" already sets one.
 if ($m.thinking_budget -and -not (@($m.extra) -contains "--reasoning-budget")) { $runArgs += @("--reasoning-budget", "$([int]$m.thinking_budget)") }
+# When the cap is reached the model is stopped in the middle of a sentence and used to work the same thing out again in
+# the next step. This sentence is added to its thinking first. (An environment setting, so a server that doesn't know it just ignores it.)
+if ($m.thinking_budget) { $env:LLAMA_ARG_THINK_BUDGET_MESSAGE = "`n`nI have thought long enough. I will write down in one or two lines what I have decided, then take the next step now.`n" }
 Say "  (first start can take a few minutes while the model loads)" "DarkGray"
 $proc = Start-Process -FilePath $unsloth -ArgumentList $runArgs -NoNewWindow -PassThru
 $deadline = (Get-Date).AddMinutes(45)      # a first start may download many GB
 $loaded = $null
 $nextNote = (Get-Date).AddMinutes(2)
+$keyNote = $false
 while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
     Start-Sleep 3
-    $loaded = Loaded-Model
+    $loaded = Find-Loaded      # not only the port asked for: Unsloth may have moved to another one
     if ($loaded) { break }
+    if ($keyRefused -and -not $keyNote) {
+        $keyNote = $true
+        Say "  The AI server does not accept the saved key. When 'API Key' shows above, copy that key into" "Yellow"
+        Say "  $keyFile and save it. This window then continues by itself." "Yellow"
+    }
     if ((Get-Date) -ge $nextNote) { Say "  ...still loading (a first start downloads the model, which can take a while)" "DarkGray"; $nextNote = (Get-Date).AddMinutes(2) }
 }
 if (-not $loaded) {

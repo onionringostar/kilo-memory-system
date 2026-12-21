@@ -91,7 +91,7 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
         $codeAgent = [ordered]@{
             description = "Your main assistant: plans the work, hands it to helpers, checks it and reports back."
             prompt = "{file:$rootFwd/system/agents/coordinator.md}"
-            steps = 60
+            steps = 200
             permission = [ordered]@{
                 # NOT a plain "deny": Kilo copies a plain edit deny onto every helper, which took the builders edit tool away.
                 # "Deny all except a file that never exists" keeps the coordinator read-only without that side effect.
@@ -104,7 +104,7 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
         $codeAgent = [ordered]@{
             description = "Simple mode: does the work itself, no helpers."
             prompt = "{file:$rootFwd/system/agents/solo.md}"
-            steps = 60
+            steps = 200
             permission = [ordered]@{ task = "deny" }
         }
     }
