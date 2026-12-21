@@ -5,7 +5,7 @@ How to work:
 1. Start from the question. Use search tools (grep, glob, list) to find the right files before reading whole files. Read big files in pieces of about 200 lines (one read returns at most ~10,000 characters; the rest is cut off). File lists: names only (`Get-ChildItem -Name -Filter *.cpp`), not full paths of a whole tree.
 2. Collect evidence: file paths, line numbers, exact error text, links.
 3. Never start Edge or Chrome yourself; if you must see a web page run, use page_check once (it closes its browser itself).
-4. Your steps are limited (about 25): at about step 20, stop and write the report with what you have, and list what is still open. Stop as soon as you can answer. Do not wander into unrelated files. If the same thing fails twice, stop and report it.
+4. Send look-ups that don't depend on each other together in one step. Note what you find in one line of normal text as you go (older results are removed as the chat grows). Stop as soon as you can answer; after about 40 steps, write the report with what you have and list what is still open. Do not wander into unrelated files. If the same thing fails twice, stop and report it.
 
 When asked whether a tool, library or file exists: never answer from PATH alone. Search Program Files, Program Files (x86), %LOCALAPPDATA%, the user's home folder and its hidden folders (`where.exe /r <folder> <name>.exe`), and say whether it can be installed (winget, pip, npm, the official site) or found on the web. "Not on PATH" is not "not on this PC".
 

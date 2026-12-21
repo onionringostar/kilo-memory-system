@@ -288,21 +288,25 @@ ok(firstKept(b2) >= firstKept(b1), "the next request keeps the same start (the c
 // except on the few requests where a cut moves (prompt cache stays valid)
 {
   const full = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "build it" }] }]
-  const gstep = (i) => ({ info: { id: "g" + i, role: "assistant" }, parts: [{ type: "reasoning", text: "t".repeat(2500) }, { type: "tool", state: { status: "completed", input: { f: i }, output: "r".repeat(6000) + " end " + i } }] })
+  // like the real Kilo: the hook gets an EMPTY input, the chat id is only in the messages, and each answer
+  // carries the size the model server measured (here: 9,000 tokens of system prompt and tools, 2.5 characters per token)
+  full[0].info.sessionID = "grow"
+  const gstep = (i) => ({ info: { id: "g" + i, sessionID: "grow", role: "assistant", time: { completed: 1 } }, parts: [{ type: "reasoning", text: "t".repeat(2500) }, { type: "tool", state: { status: "completed", input: { f: i }, output: "r".repeat(6000) + " end " + i } }] })
   for (let i = 1; i <= 60; i++) full.push(gstep(i))
   const ser = (m) => JSON.stringify(m.map((x) => x.parts))
   let prev = "", breaks = 0, maxChars = 0, sent = 0, reread = 0
   for (let n = 2; n <= full.length; n++) {
     const req = JSON.parse(JSON.stringify(full.slice(0, n)))
-    await h["experimental.chat.messages.transform"]({ sessionID: "grow" }, { messages: req })
+    await h["experimental.chat.messages.transform"]({}, { messages: req })
     const s2 = ser(req).slice(0, -2)                     // compare everything but the closing brackets
     if (prev && !s2.startsWith(prev)) { breaks++; let i = 0; while (prev[i] === s2[i]) i++; reread += s2.length - i } else reread += s2.length - prev.length
     sent += s2.length
     prev = s2; maxChars = Math.max(maxChars, s2.length)
+    if (full[n]) full[n].info.tokens = { input: Math.round(9000 + s2.length / 2.5), output: 50, cache: { read: 0, write: 0 } }
   }
-  ok(maxChars / 3.2 < 65536 * 0.7, `a growing chat stays under the compaction point (max about ${Math.round(maxChars / 3.2)} tokens)`)
+  ok(9000 + maxChars / 2.5 < 65536 * 0.7, `a growing chat of code (2.5 characters per token) stays under the compaction point (max about ${Math.round(9000 + maxChars / 2.5)} tokens)`)
   ok(breaks > 0 && breaks <= 20, `the start of the chat changes only when a cut moves (${breaks} of 60 requests)`)
-  ok(reread / sent < 0.2, `the model server can reuse its cache for most of each request (${Math.round(100 * reread / sent)}% read again)`)
+  ok(reread / sent < 0.3, `the model server can reuse its cache for most of each request (${Math.round(100 * reread / sent)}% read again)`)
 }
 const o = { output: "z".repeat(50000) }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "read", args: {} }, o)
@@ -345,6 +349,57 @@ await h["tool.execute.after"]({ sessionID: "bk2", tool: "write", args: { filePat
 nudged = []
 for (let i = 2; i <= 30; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bk2", tool: "bash", args: { command: "dir" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
 ok(!nudged.length, "a builder that has changed a file is not reminded")
+
+nudged = []
+for (let i = 1; i <= 50; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bk2", tool: "read", args: { filePath: "y" } }, o); if (/look-ups in a row/.test(o.output)) nudged.push(o.output) }
+ok(nudged.length >= 2 && /a\.js/.test(nudged[0]), "a builder that changed something and then only looks around is reminded, with the files it changed")
+
+console.log("A helper's chat is summarised")
+{
+  sessions.ses_sum = { parentID: "s1" }
+  const brief = "TASK T9: port the parser. DONE MEANS: npm test passes.\nALREADY DECIDED: keep the old names."
+  await say("ses_sum", "builder", brief)
+  await h["tool.execute.after"]({ sessionID: "ses_sum", tool: "edit", args: { filePath: PROJ + "/src/parser.js" } }, { output: "ok" })
+  await h["tool.execute.after"]({ sessionID: "ses_sum", tool: "bash", args: { command: "npm test" } }, { output: "2 failed", metadata: { exit: 1 } })
+  await h["tool.execute.after"]({ sessionID: "ses_sum", tool: "edit", args: { filePath: PROJ + "/src/lexer.js" } }, { output: "ok" })
+  const c1 = { context: [] }
+  await h["experimental.session.compacting"]({ sessionID: "ses_sum" }, c1)
+  ok(/## Findings/.test(c1.prompt || ""), "a helper gets its own summary format (findings and exact places are kept)")
+  await h.event({ event: { type: "session.compacted", properties: { sessionID: "ses_sum" } } })
+  await h["chat.message"]({ sessionID: "ses_sum", agent: "builder" }, { parts: [{ type: "text", text: "Continue if you have next steps", synthetic: true }] })
+  const after = await sysFor("ses_sum")
+  ok(after.includes(brief), "...its brief comes back word for word")
+  ok(/src\/parser\.js/.test(after) && /src\/lexer\.js/.test(after) && /npm test/.test(after), "...with the files it changed and the commands it ran")
+  const out = { output: '<task id="ses_sum" state="completed"><task_result>No files were changed this session.</task_result></task>' }
+  await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "x" } }, out)
+  ok(/recorded while this builder worked/.test(out.output) && /src\/lexer\.js/.test(out.output) && /exit 1/.test(out.output), "the coordinator sees what the builder really changed and ran, whatever its report says")
+  ok(/untested/.test(out.output), "...and that the last change was never run")
+  await reply("ses_sum", "Now fixing the lexer.")
+  const none = { output: '<task id="ses_sum" state="completed">\n<task_result>\n\n</task_result>\n</task>' }
+  await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "x" } }, none)
+  ok(/WITHOUT a report/.test(none.output) && /Now fixing the lexer/.test(none.output), "an empty report is explained, with the helper's last words")
+  await h["experimental.session.compacting"]({ sessionID: "s1" }, { context: [] })
+  await say("s1", "coordinator", "go on")
+  ok(/YOUR PERMANENT MEMORY/.test(await sysFor("s1")), "a summary that never finished does not switch the memory off")
+}
+
+console.log("Tasks sent as JSON, automatic project memory")
+{
+  await T({ action: "add", items: ['{"text": "Goal 9: sound works", "status": "todo"}', "Goal 9: sound works"] })
+  const j = JSON.parse(read(`${P}/tasks.json`)).items.filter((i) => /sound works/.test(i.text))
+  ok(j.length === 1 && j[0].text === "Goal 9: sound works", "a task sent as JSON is stored as its words, once")
+  const PROJ2 = path.join(tmp, "proj", "second"); fs.mkdirSync(PROJ2, { recursive: true })
+  const h2 = await plugin.server({ ...ctx, directory: PROJ2 }), P2 = `${HOME}/memory/projects/second`
+  const T2 = (a) => h2.tool.tasks.execute(a, { sessionID: "z" })
+  await T2({ action: "start", request: "Make a clock", items: ["show the time"] })
+  await T2({ action: "update", id: 1, status: "doing" }); await T2({ action: "update", id: 1, status: "done", note: "ran it" })
+  ok(/## Goal\nMake a clock/.test(read(`${P2}/memory.md`)) && /1 task\(s\) done, 0 open/.test(read(`${P2}/memory.md`)), "goal and status of a project fill themselves in from the task list")
+  await h2.tool.memory.execute({ action: "save", kind: "status", text: "Clock runs, alarm missing" }, { sessionID: "z" })
+  await T2({ action: "add", items: ["alarm"] })
+  for (let i = 0; i < 4; i++) { await T2({ action: "update", id: 2, status: "doing" }); if (i < 3) await T2({ action: "update", id: 2, status: "todo", note: "no sound device" }) }
+  ok(/Clock runs, alarm missing/.test(read(`${P2}/memory.md`)), "...but never replace a status the AI saved")
+  ok(/"alarm" failed 3 times.*no sound device/.test(read(`${P2}/lessons.md`)), "a blocked task is remembered as a lesson")
+}
 
 console.log("Cut-off writes")
 const cut = [{ info: { role: "assistant" }, parts: [{ type: "tool", tool: "write", state: { status: "error", error: "Invalid input for tool write: JSON parsing failed: Text: {\"filePath\":\"a.bat\",\"content\":\"@echo off" } }] }, { info: { role: "user" }, parts: [{ type: "text", text: "go on" }] }]

@@ -109,6 +109,31 @@ repeated "documented as by-design" and passed, and the coordinator marked it don
   problem, never write tests that skip the hard case, test the real program.
 - Prompts are kept free of project-specific know-how (no examples from any one test project).
 
+## Audit (2026-12-21, from the history of the first Blitzkrieg run: 32 helper chats, 1,375 requests)
+- **The sticky cuts never stuck.** Kilo 7.8.40 calls `experimental.chat.messages.transform` with an EMPTY input
+  (`{}`), so the plugin used a fresh state for every request; the old self-test passed the chat id itself and hid it.
+  The id now comes from the messages (`info.sessionID`). Replaying the run's chats: requests that change the
+  start of the chat (= the server re-reads nearly everything, ~30 s here) 940 -> 262.
+- **Size is measured, not guessed.** Each answer carries the server's real token count; `calibrate` learns this
+  chat's fixed part and characters per token from it (code is 2.4-2.9, the old fixed 3.2 was too optimistic). Requests
+  close to the compaction point in the same replay: 319 -> 36.
+- Three cuts now: old thinking, then the middle of old results, then nearly all of very old results. The newest
+  5 messages keep their results whole unless nothing else is left.
+- **A summarised helper lost its brief** and used the main chat's summary rules ("do not list file facts, code
+  details, helper briefs"). Helpers now use `rules/compaction-helper.md`, and get their brief (word for word), the files
+  they changed and the commands they ran back in the system prompt.
+- **Reports said "no files changed" after 9-15 edits.** The plugin adds what it recorded (files, last commands with
+  exit codes, "untested" if nothing ran after the last edit) under every builder report, and explains empty reports.
+- **Step limits cut working builders off** (one made six fixes and never got to compile them). Limits are now a safety
+  net: builder 250, researcher/checker 60, main chat 200. Looking without acting is caught by reminders instead:
+  25 look-ups in a row after the last change or run. (Keep the 18-call rule for builders that changed nothing: it worked.)
+- Tasks sent as JSON text are stored as their words; goal/status in memory.md fill themselves in from the task list
+  until the AI or user writes them; a task that gets blocked is saved as a lesson.
+- `LLAMA_ARG_THINK_BUDGET_MESSAGE` (set by start-ai.ps1): the model is told to write down its decision when the thinking
+  cap is hit, instead of being cut off mid-sentence. Not yet confirmed on this PC's server.
+- Testing against the real Kilo: `npm pack @kilocode/cli-linux-x64@<version>` runs in any Linux container with a small fake
+  OpenAI server. Do this after a Kilo update: hook inputs can differ from what a hand-written test assumes.
+
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,
 so it runs on Windows too). Covers tasks, memory tool, helpers, reports, journal, nudges (including the

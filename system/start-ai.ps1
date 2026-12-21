@@ -238,6 +238,9 @@ $runArgs += @("--context-length", "$([int]$m.context)", "--port", "$port", "--di
 if ($m.extra) { $runArgs += @($m.extra) }
 # Against overthinking: a hard cap on the model's thinking (tokens), unless "extra" already sets one.
 if ($m.thinking_budget -and -not (@($m.extra) -contains "--reasoning-budget")) { $runArgs += @("--reasoning-budget", "$([int]$m.thinking_budget)") }
+# When the cap is reached the model is stopped in the middle of a sentence and used to work the same thing out again in
+# the next step. This sentence is added to its thinking first. (An environment setting, so a server that doesn't know it just ignores it.)
+if ($m.thinking_budget) { $env:LLAMA_ARG_THINK_BUDGET_MESSAGE = "`n`nI have thought long enough. I will write down in one or two lines what I have decided, then take the next step now.`n" }
 Say "  (first start can take a few minutes while the model loads)" "DarkGray"
 $proc = Start-Process -FilePath $unsloth -ArgumentList $runArgs -NoNewWindow -PassThru
 $deadline = (Get-Date).AddMinutes(45)      # a first start may download many GB

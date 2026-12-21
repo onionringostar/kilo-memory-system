@@ -32,7 +32,7 @@ Handy phrases:
 |---|---|---|---|
 | Coordinator | Plans, delegates, tracks, reports. The only one you talk to | No | 60 |
 | Researcher | Investigates, reads, searches, reviews | No | 30 |
-| Builder | Makes one clearly defined change and runs it | Yes | 50 |
+| Builder | Makes one clearly defined change and runs it | Yes | 250 (safety net) |
 | Checker | Verifies against your words, PASS/FAIL with evidence | No | 30 |
 
 There is also **Solo** (simple mode): one assistant that does the work itself. Start AI picks it
@@ -42,7 +42,7 @@ delegating). You can also pick it from Kilo's agent menu at any time.
 ## How it avoids loops and wasted room
 
 - The Coordinator can't edit, so it can't drift into doing the work itself or ignore "report only".
-- Each helper has a step limit and can't start helpers of its own.
+- Each helper has a high step limit as a safety net against endless loops, and can't start helpers of its own.
 - A task can be started 3 times. After that the task list blocks it and the Coordinator must ask you.
 - A task can't be marked done without evidence (the checker's result).
 - Kilo's repeat-detector stops the model repeating the exact same action.
