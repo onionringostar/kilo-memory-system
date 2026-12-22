@@ -27,12 +27,13 @@ try {
         if ($e.Value.repo -ieq $Repo) { throw "That model is already in your list as '$($e.Name)' ($($e.Value.label))." }
     }
 
-    # Look up which versions (quantizations) the model really has, so the default is one that exists
+    # Look up which versions (quantizations) the model really has, so the default is one that exists.
+    # Helper files (pictures: mmproj; speed-up drafts: dflash, mtp...) are not versions of the model itself.
     $found = @()
     $info = $null
     try {
         $info = Invoke-RestMethod -Uri "https://huggingface.co/api/models/$Repo" -TimeoutSec 15
-        $found = @($info.siblings | ForEach-Object { $_.rfilename } | Where-Object { $_ -match '\.gguf$' -and $_ -notmatch 'mmproj' } |
+        $found = @($info.siblings | ForEach-Object { $_.rfilename } | Where-Object { $_ -match '\.gguf$' -and $_ -notmatch '(?i)mmproj|(^|/)(dflash|dspark|mtp|draft|eagle)' } |
             ForEach-Object { if ($_ -match '(UD-)?(IQ\d_\w+|Q\d_K_\w+|Q\d_K|Q\d_\d|BF16|F16)') { $matches[0] } } | Select-Object -Unique)
     } catch {
         $code = 0; if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }

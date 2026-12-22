@@ -136,6 +136,6 @@ After editing, run `Install or Repair.bat` and start a new chat.
 - *No Coordinator in Kilo / no memory:* run `Install or Repair.bat`, restart Kilo.
 - *"could not load the tasks/memory tools" in `system\plugin-log.txt`:* restart Kilo once (it installs its
   plugin package on start), then run `Install or Repair.bat` again.
-- *The model is slow or runs out of memory:* lower `context` in `settings\models.json`, or use Gemma (simple
-  mode).
+- *The model is slow or runs out of memory:* lower `context` in `settings\models.json`, or pick a
+  smaller model (add one with `Add Model.bat`).
 - *It keeps asking for permission to delete:* that's on purpose. Deleting always asks.
