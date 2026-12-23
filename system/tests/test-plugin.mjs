@@ -500,6 +500,63 @@ let mo = { output: "y".repeat(14000) }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: { command: "dir" } }, mo)
 ok(mo.output.length === 14000, "the main chat keeps the larger limit")
 
+console.log("Can't be done needs a real try")
+{
+  const PT = path.join(tmp, "proj", "try-app"); fs.mkdirSync(PT, { recursive: true })
+  sessions.c1 = {}; sessions.ses_try = { parentID: "c1" }
+  const x = await plugin.server({ ...ctx, directory: PT })
+  const X = `${HOME}/memory/projects/try-app`
+  const said = (id, agent, text) => x["chat.message"]({ sessionID: id, agent }, { parts: [{ type: "text", text }] })
+  const tasks = (a) => x.tool.tasks.execute(a, { sessionID: "c1" })
+  const list = () => JSON.parse(read(`${X}/tasks.json`))
+  const send = async (subagent_type, prompt) => { const o = { args: { subagent_type, prompt } }; try { await x["tool.execute.before"]({ sessionID: "c1", tool: "task" }, o); return { prompt: o.args.prompt } } catch (e) { return { refused: String(e.message) } } }
+  const back = async (subagent_type, prompt, output) => { const o = { output }; await x["tool.execute.after"]({ sessionID: "c1", tool: "task", args: { subagent_type, prompt } }, o); return o.output }
+  const REQ = "Port the invoice program in old-src so it runs here. If the old compiler can't be installed, replace it. Rules: never change old-src. Goals: it opens, it saves, it prints."
+  await said("c1", "coordinator", REQ)
+  await tasks({ action: "start", request: REQ, items: ["it opens", "it saves", "it prints"] })
+  const giveUp = "GOAL: a new remake in another language (the old source cannot build on modern tools; you may rewrite)."
+  let r = await send("builder", giveUp)
+  ok(/never|nobody has tried/.test(r.refused || "") && /TRIED:/.test(r.refused), "a brief that replaces something because it 'cannot build' is refused when nobody tried")
+  r = await send("builder", giveUp + "\nTRIED: `msbuild old.sln` -> error C1083")
+  ok(!!r.refused, "...also with a TRIED line for a command no helper ever ran")
+  r = await send("builder", giveUp)
+  ok(!r.refused && /was never tried\. Try it for real first/.test(r.prompt), "...and after two refusals the helper is told to try first (no endless loop)")
+  await said("ses_try", "builder", "try the build")
+  await x["tool.execute.after"]({ sessionID: "ses_try", tool: "bash", args: { command: "msbuild old.sln /m" } }, { output: "error C1083", metadata: { exit: 1 } })
+  r = await send("builder", giveUp + "\nTRIED: `msbuild old.sln` -> error C1083")
+  ok(r.prompt === giveUp + "\nTRIED: `msbuild old.sln` -> error C1083", "a brief with a try a helper really made goes out unchanged")
+  for (const fine of ["Fix it: the app won't start after saving. Edge case: empty list.", "If the old compiler can't be installed, replace it.", "Try the build first; if it can't be built, report the errors instead.",
+    "The project won't build: error in main.c line 3. Fix the cause.", "We chose a new program because the user allows it."])
+    ok((await send("builder", fine)).prompt === fine, `left alone: "${fine.slice(0, 60)}"`)
+
+  console.log("The checker gets the user's words and answers for each task")
+  await said("c1", "coordinator", "skip printing on paper, I'll test that myself")
+  for (const id of [1, 2, 3]) await tasks({ action: "update", id, status: "doing" })
+  await back("builder", "build", "Built all three.")
+  const brief = (await send("checker", "Check it. FAIL only if it does not open.")).prompt
+  ok(brief.includes(REQ) && /skip printing on paper/.test(brief), "a checker's brief carries the user's request word for word, and what they said later")
+  ok(/- T1 it opens/.test(brief) && /- T3 it prints/.test(brief) && /LIKE THE USER:/.test(brief), "...and asks for one line per task and one real use")
+  ok(!(await send("builder", "Build the next part.")).prompt.includes(REQ), "a builder's brief stays short")
+  let o = await back("checker", brief, "PASS\nRan: app --selftest -> all passed")
+  ok(/T1, T2, T3/.test(o) && /LIKE THE USER/.test(o) && !list().items.some((i) => i.checked), "one PASS for everything no longer ticks off every task")
+  ok(/not marked done/.test(await tasks({ action: "update", id: 1, status: "done", note: "checker PASS" })), "...so they can't be marked done yet")
+  const used = "LIKE THE USER: started it from the shortcut, clicked New, saved, reopened -> the invoice was there"
+  o = await back("checker", brief, `FAIL\n**T1: OK** - opened\n- T2: OK - saved and reopened\nT3: FAIL - prints a blank page\n${used}`)
+  ok(list().items.map((i) => !!i.checked).join() === "true,true,false", "each task follows its own line, also when another one fails")
+  ok(/T1 is now done/.test(await tasks({ action: "update", id: 1, status: "done", note: "T1: OK" })) && /not marked done/.test(await tasks({ action: "update", id: 3, status: "done", note: "x" })), "...the proven one can be marked done, the failed one not")
+  await back("checker", brief, `PASS\nT2: OK | FAIL | NOT CHECKED\nT3: NOT CHECKED - no printer\n${used}`)
+  ok(!list().items.find((i) => i.id === 2).checked && !list().items.find((i) => i.id === 3).checked, "a copied template line or NOT CHECKED is no OK")
+  o = await back("checker", brief, "PASS\nAll good")
+  ok(/Tell the user plainly/.test(o) && list().items.find((i) => i.id === 2).checked, "a model that leaves the lines out twice is not blocked for ever, but the gap is reported")
+  await back("builder", "fix", "Changed it.")
+  o = await back("checker", brief, "PASS\nT2: OK - by design it saves twice\nT3: OK - printed\n" + used)
+  ok(!list().items.some((i) => i.status === "doing" && i.checked), "a PASS that excuses a problem still counts for nothing")
+  o = await back("checker", brief, "PASS\nT2: OK - saved\nT3: OK - printed\nLIKE THE USER: not possible - there is no screen here")
+  ok(/Nobody has used the result/.test(o) && list().items.find((i) => i.id === 3).checked, "'not possible' is accepted and passed on for the final report")
+  const saved = fs.readdirSync(`${X}/reports`).filter((f) => /checker/.test(f)).map((f) => read(`${X}/reports/${f}`)).join("\n")
+  ok(/FAIL only if it does not open/.test(saved) && !saved.includes("<user-request>"), "saved reports keep the brief without the added request")
+}
+
 console.log("Moved project folders")
 {
   const reg = `${HOME}/memory/projects/_folders.json`, folders = () => JSON.parse(read(reg))
