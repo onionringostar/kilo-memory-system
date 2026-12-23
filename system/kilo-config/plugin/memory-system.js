@@ -73,6 +73,10 @@ const CANT_RE = /\b(?:can(?:no|')?t|can not|won'?t|will not|wouldn'?t|would not|
 const INSTEAD_RE = /\b(?:instead|remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replac\w*|fall ?back|alternative\w*|substitut\w*|skip\w*|drop(?:ped|ping)?|leave out|stub\w*|mock\w*|simplif\w*)\b/i
 const UNSURE_RE = /\b(?:if|when|unless|whether|in case|should)\b[^.\n;]{0,60}$/i          // "if it can't be built, ..." is a plan, not a claim
 const MAX_CANT_REFUSALS = 2     // per chat; after that the brief goes out with an order to try first (never a dead end)
+// One helper gets at most this many not-yet-built tasks when the job is big. "Big" is measured, not judged by the model:
+// it called a 3,600-file project "small" and gave one builder all seven goals. Small existing projects may be batched
+// (that halved the time in the benchmark).
+const MAX_BATCH = 3, BIG_FILES = 200, MAX_BATCH_REFUSALS = 2
 const CHECKER_NOTE = "[Memory System - for the checker]"
 const TASK_RESULT_MAX = 4000   // characters of a helper's report the coordinator sees (the full report is saved)
 
@@ -230,6 +234,37 @@ function renderTasks(p, t, full) {
   if (full) out.push("## Done", done.length ? done.map(line).join("\n") : "(none yet)")
   else if (done.length) out.push(`## Done: ${done.length} task(s) - last: ${done.slice(-3).map((i) => "T" + i.id + " " + oneLine(i.text, 60)).join("; ")}`)
   return out.join("\n").trim()
+}
+// How big a project folder is; stops counting as soon as it is clearly big.
+function projectSize(dir) {
+  let files = 0, code = false
+  const todo = [dir]
+  while (todo.length && files <= BIG_FILES) {
+    const d = todo.shift()
+    let list = []
+    try { list = fs.readdirSync(d, { withFileTypes: true }) } catch {}
+    for (const e of list) {
+      if (e.isDirectory()) { if (!/^(\.git|node_modules|dist|build|out|bin|obj|\.venv|venv|__pycache__)$/i.test(e.name)) todo.push(d + "/" + e.name) }
+      else { files++; if (/\.(?:[cm]?[jt]sx?|py|c|cc|cpp|h|hpp|cs|java|kt|go|rs|rb|php|lua|swift|dart|vue|svelte|html?|css|ps1|sh|bat|vb|pas|gd|sql)$/i.test(e.name)) code = true }
+    }
+  }
+  return { files, code }
+}
+// Parts of the user's request that no task mentions. (Seen: only the seven numbered goals became tasks, and "use the
+// models and animations in Models" was lost.) Plain word matching, so it can list a line too many: the model decides.
+const ASKS_RE = /\b(?:must|should|shall|need\w*|want\w*|make|making|use|using|add|include|keep|build|write|put|list|show|allow|support|create|save|only|never|don'?t|do not|no|without|every|each|all|at least|at most|exactly)\b/i
+const PLAIN_WORDS = new Set("about after also and any are because been before being below but can could does done each else enough every everything exactly for from given goals have here into its just like made make making more must need never not one only other our own put see should some such than that the their them then there these they thing things this those use used using very want was were what when where which while will with without work works would you your".split(" "))
+function wishWords(x) {
+  return new Set((String(x || "").toLowerCase().match(/[a-z0-9][a-z0-9'-]{2,}/g) || []).filter((w) => !PLAIN_WORDS.has(w)).map((w) => w.replace(/(?:ing|ed|es|s)$/, "")))
+}
+function looseWishes(t) {
+  if (!t.request || t.request.length < 200) return []
+  const have = wishWords(t.items.map((i) => i.text + " " + (i.note || "")).join(" "))
+  return t.request.split(/\n+|(?<=[.!?;])\s+/).map((l) => l.replace(/^[\s*>#-]*(?:\d+[.):]\s*)?/, "").trim()).filter((l) => {
+    if (l.length < 20 || !ASKS_RE.test(l)) return false
+    const w = [...wishWords(l)]
+    return w.length >= 2 && w.filter((x) => have.has(x)).length < w.length * 0.6
+  }).slice(0, 16)
 }
 function openTasks(p) { return loadTasks(p).items.filter((i) => i.status === "todo" || i.status === "doing") }
 // "T3 Shops", "shops." and "Shops" are the same task: compare without numbers, punctuation and case.
@@ -995,6 +1030,17 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           a.prompt += `\n\n[Memory System: "${oneLine(claim, 200)}" was never tried. Try it for real first, and report the exact command and error, or that it worked.]`
           log("a brief still says something can't be done without a try: told the helper to try it first")
         }
+        if (a.subagent_type === "builder" && st) {
+          const why = batchTooBig(a.prompt)
+          if (why) {
+            st.batchRefused = (st.batchRefused || 0) + 1
+            log(`${st.batchRefused <= MAX_BATCH_REFUSALS ? "refused a brief" : "let a brief go out in spite of its size"}: ${why}`)
+            if (st.batchRefused <= MAX_BATCH_REFUSALS) throw new Error(`Refused by the Memory System: ${why} ` +
+              "Split the work: if a task is a whole feature, add its parts with the tasks tool (action add). Set only the next part to doing (and the others back to todo), " +
+              `and send a builder for that part alone, at most ${MAX_BATCH} small tasks. Check it, then go on with the next part.`)
+            a.prompt += "\n\n[Memory System: this is a lot for one helper. Build it part by part, run each part before the next, and report honestly which parts are not finished.]"
+          }
+        }
         if (a.subagent_type === "checker" && !a.prompt.includes(CHECKER_NOTE)) { try { a.prompt += checkerNote(st) } catch (e) { log("checker note failed: " + e) } }
       }
       if (!a || typeof a.command !== "string") return
@@ -1216,6 +1262,23 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     return tried.some((c) => ran.some((r) => r.includes(c)) || saved().includes(c)) ? "" : claim
   }
 
+  // ---- a big job goes to the builders in parts
+  function batchTooBig(brief) {
+    const open = loadTasks(project).items.filter((i) => i.status === "todo" || i.status === "doing")
+    if (open.length <= MAX_BATCH) return ""
+    const named = new Set()
+    for (const m of String(brief || "").matchAll(/\bT(\d{1,3})(?:\s*(?:-|\u2013|to)\s*T?(\d{1,3})\b)?/g)) {
+      const from = +m[1], to = m[2] ? +m[2] : from
+      for (let n = from; n <= to && n < from + 100; n++) named.add(n)
+    }
+    // Fixing what is already built is not a new batch: only tasks no builder has worked on count.
+    const batch = open.filter((i) => !i.built && (i.status === "doing" || named.has(i.id)))
+    if (batch.length <= MAX_BATCH) return ""
+    const { files, code } = projectSize(project.dir)
+    if (code && files <= BIG_FILES) return ""
+    return `this brief gives one builder ${batch.length} tasks at once (${batch.map((i) => "T" + i.id).join(", ")}), and this is a big job (${code ? `more than ${BIG_FILES} files` : "a new program, nothing is built yet"}).`
+  }
+
   // ---- the checker works from the user's own words, not from the coordinator's shortened version
   function keepLaterWords(text) {                        // "skip the long test", said after the request, counts too
     const t = loadTasks(project)
@@ -1329,7 +1392,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
             }
             const open = t.items.filter((i) => i.status !== "done")
             if (open.length && args.request) msg += `Note: ${open.length} earlier task(s) were still open and are kept.\n`
-            if (args.request) { t.request = args.request.trim(); t.requestGiven = given !== args.request ? given : ""; t.requestAt = stamp(); t.later = [] }
+            if (args.request) { t.request = args.request.trim(); t.requestGiven = given !== args.request ? given : ""; t.requestAt = stamp(); t.later = []; t.wishesAsked = false }
           }
           if (args.action === "start" || args.action === "add") {
             const added = [], skipped = []
@@ -1341,6 +1404,9 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               t.items.push(item); added.push("T" + item.id)
             }
             msg += added.length ? `Added ${added.join(", ")}.` : "No new tasks added."
+            const loose = looseWishes(t)
+            if (loose.length) msg += "\nThese parts of the user's request are in no task yet:\n" + loose.map((l) => "- " + oneLine(l, 220)).join("\n") +
+              "\nAdd a task (action add, the user's own words) for each one that asks for something. Background needs no task; a limit (\"never ...\") goes into every brief."
             if (skipped.length) msg += ` Already on the list (not added again): ${skipped.join(", ")}.`
           } else if (args.action === "update") {
             const item = t.items.find((i) => i.id === Number(args.id))
@@ -1364,6 +1430,16 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
             if (args.status === "done" && t.items.length >= CHECKED_JOB_SIZE && item.built && !item.checked) {
               return `T${item.id} was changed by a builder but no checker PASS came after the last change, so it is not marked done. ` +
                 "Send the checker first (load the verify skill): the user's words for this task, its acceptance checks, the files and the check commands."
+            }
+            // Before the last task is closed: wishes that never became a task are shown once more.
+            if (args.status === "done" && !t.wishesAsked && !t.items.some((i) => i !== item && (i.status === "todo" || i.status === "doing"))) {
+              const loose = looseWishes(t)
+              if (loose.length) {
+                t.wishesAsked = true
+                saveTasks(p, t)
+                return `Not marked done yet: T${item.id} is the last open task, but these parts of the user's request are in no task:\n` + loose.map((l) => "- " + oneLine(l, 220)).join("\n") +
+                  "\nCompare each with the result. Not done or not checked: add a task for it now. If all are met or only background, mark this task done again and it is accepted. Tell the user about any you leave out."
+              }
             }
             item.status = args.status
             if (args.note !== undefined) item.note = oneLine(args.note, 300)

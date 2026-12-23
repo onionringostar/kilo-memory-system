@@ -557,6 +557,51 @@ console.log("Can't be done needs a real try")
   ok(/FAIL only if it does not open/.test(saved) && !saved.includes("<user-request>"), "saved reports keep the brief without the added request")
 }
 
+console.log("Big jobs in parts, and no wish lost")
+{
+  const mk = (n) => { const d = path.join(tmp, "proj", n); fs.mkdirSync(d, { recursive: true }); return d }
+  const small = mk("small-app"), big = mk("big-app"), fresh = mk("new-app")
+  fs.writeFileSync(small + "/a.js", "1")
+  for (let i = 0; i < 210; i++) fs.writeFileSync(`${big}/f${i}.c`, "x")
+  const REQ = "Make my old puzzle program run on this computer again. Use the drawings and animations in the Art folder for the pieces. Never change anything inside the Art folder. " +
+    "It was written long ago by a friend of mine.\nGoals:\n1: the menu opens\n2: a puzzle starts\n3: pieces snap together\n4: the score is saved\n5: sound plays"
+  const goals = ["the menu opens", "a puzzle starts", "pieces snap together", "the score is saved", "sound plays"]
+  const job = async (dir, id) => {
+    sessions[id] = {}
+    const x = await plugin.server({ ...ctx, directory: dir })
+    await x["chat.message"]({ sessionID: id, agent: "coordinator" }, { parts: [{ type: "text", text: REQ }] })
+    const tasks = (a) => x.tool.tasks.execute(a, { sessionID: id })
+    const first = await tasks({ action: "start", request: REQ, items: goals })
+    const send = async (prompt) => { const o = { args: { subagent_type: "builder", prompt } }; try { await x["tool.execute.before"]({ sessionID: id, tool: "task" }, o); return o.args.prompt } catch (e) { return "REFUSED " + e.message } }
+    const back = (subagent_type, output) => x["tool.execute.after"]({ sessionID: id, tool: "task", args: { subagent_type, prompt: "p" } }, { output })
+    return { tasks, first, send, back }
+  }
+  const all = async (j, status) => { for (let id = 1; id <= 5; id++) await j.tasks({ action: "update", id, status }) }
+  const b = await job(big, "big1")
+  b.first = b.first.split("# Task list")[0]            // the list below it repeats the whole request
+  ok(/Art folder for the pieces/.test(b.first) && /Never change anything inside/.test(b.first) && !/- the menu opens/.test(b.first) && !/friend of mine/.test(b.first), "start lists the wishes no task mentions, without the goals or the background")
+  ok(/^REFUSED.*5 tasks at once/.test(await b.send("TASK T1-T5 (batch): build it all")), "a big project: one builder for T1-T5 is refused, also when they are not set to doing")
+  await b.tasks({ action: "update", id: 1, status: "doing" })
+  ok(await b.send("TASK T1: the menu") === "TASK T1: the menu", "...one part goes out unchanged")
+  await all(b, "doing")
+  ok(/^REFUSED/.test(await b.send("build")), "...five tasks set to doing are refused too")
+  ok(/part by part/.test(await b.send("build")), "...and after two refusals it goes out with a warning (no endless loop)")
+  const s = await job(small, "small1"); await all(s, "doing")
+  ok(await s.send("TASK T1-T5: five small changes") === "TASK T1-T5: five small changes", "a small existing project may still be done in one batch")
+  const n = await job(fresh, "new1"); await all(n, "doing")
+  ok(/^REFUSED.*new program/.test(await n.send("build all")), "a new program is not a small job")
+  const m = await job(mk("fix-app"), "fix1"); await all(m, "doing"); await m.back("builder", "Built.")
+  ok(await m.send("Fix the gaps in T1-T5") === "Fix the gaps in T1-T5", "fixes to tasks that are already built go to one builder")
+  await m.back("checker", "PASS\nRan: all of it")
+  for (let id = 1; id < 5; id++) await m.tasks({ action: "update", id, status: "done", note: "checker PASS" })
+  let r = await m.tasks({ action: "update", id: 5, status: "done", note: "checker PASS" })
+  ok(/last open task/.test(r) && /Art folder for the pieces/.test(r), "before the last task is closed, forgotten wishes are shown once more")
+  r = await m.tasks({ action: "update", id: 5, status: "done", note: "checker PASS" })
+  ok(/T5 is now done/.test(r), "...and the second time it is accepted")
+  r = await s.tasks({ action: "add", items: ["use the drawings and animations in the Art folder for the pieces"] })
+  ok(!/drawings and animations/.test(r.split("# Task list")[0]), "a wish that became a task is no longer listed")
+}
+
 console.log("Moved project folders")
 {
   const reg = `${HOME}/memory/projects/_folders.json`, folders = () => JSON.parse(read(reg))
