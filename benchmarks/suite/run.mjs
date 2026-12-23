@@ -190,7 +190,7 @@ async function oneTest(run, job, t, model, engine) {
         looked = Date.now()
         const wrong = await modelAnswers(model)
         if (!wrong) goneSince = 0
-        else { goneSince ||= Date.now(); if (Date.now() - goneSince > (wrong.includes("not running") ? 1 : 10) * 60000) { end = "model gone"; break } }
+        else { goneSince ||= Date.now(); if (Date.now() - goneSince > (/not running|no model/.test(wrong) ? 1 : 10) * 60000) { end = "model gone"; break } }
       }
       if (c.last && Date.now() - Math.max(c.last, t0) > STUCK_MINUTES * 60000) { end = await modelAnswers(model) ? "model gone" : `nothing happened for ${STUCK_MINUTES} minutes`; break }
     }

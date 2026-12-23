@@ -60,7 +60,9 @@ export async function modelAnswers(model) {   // "" if the model is there, other
   try {
     const r = await fetch(model.url.replace(/\/$/, "") + "/models", { headers: { authorization: "Bearer " + model.key }, signal: AbortSignal.timeout(20000) })
     if (!r.ok) return `the model server says ${r.status}`
-    const ids = ((await r.json()).data || []).map(x => x.id)
+    const all = (await r.json()).data || [], known = all.some(x => "loaded" in x)   // Unsloth also lists models that are not loaded
+    const ids = all.filter(x => !known || x.loaded).map(x => x.id)
+    if (known && !ids.length) return "no model is loaded"
     return !ids.length || ids.includes(model.id) ? "" : `another model is loaded (${ids.join(", ")}) than Kilo is set to (${model.id})`
   } catch (e) { return e.cause?.code === "ECONNREFUSED" ? "the model server is not running" : "the model server does not answer" }
 }
