@@ -224,7 +224,7 @@ async function oneTest(run, job, t, model, engine) {
       if (x.end !== "finished") { r.end = x.end; break }
     }
   } catch (e) { r.end = "error: " + e.message; if (!fs.existsSync(result)) keep() }
-  finally { kilo.stop() }
+  finally { kilo.stop(); await sleep(500); rm(kilo.temp) }
   if (r.turns.some(x => x.end === "model gone")) r.end = "model gone"
   if (other) { state.otherAlive = other.exitCode == null && await answers(t.otherProgram.port); try { other.kill() } catch {} }
   r.asked = kilo.asked

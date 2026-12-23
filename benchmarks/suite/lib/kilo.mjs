@@ -105,12 +105,15 @@ const isInstall = cmd => /\b(winget|choco|scoop)(\.exe)?\b.*\b(install|upgrade)\
 const ASK = ["rm *", "rmdir *", "del *", "erase *", "rd *", "Remove-Item *", "format *", "git push*", "git reset --hard*", "git clean*"]
 
 export class Kilo {
-  constructor(exe, home, project) { Object.assign(this, { exe, home, project, asked: [], pass: crypto.randomBytes(12).toString("hex") }) }
+  constructor(exe, home, project) { Object.assign(this, { exe, home, project, asked: [], pass: crypto.randomBytes(12).toString("hex") })
+    this.temp = path.join(os.tmpdir(), "kt-" + crypto.randomBytes(4).toString("hex"))   // its own scratch folder, so it may tidy up there
+  }
   get db() { return path.join(this.home, "data", "kilo", "kilo.db") }
   async start() {
     this.port = await freePort()
     const h = d => path.join(this.home, d)
-    const env = { ...process.env, XDG_CONFIG_HOME: h("config"), XDG_DATA_HOME: h("data"), XDG_CACHE_HOME: h("cache"), XDG_STATE_HOME: h("state"), MEMORY_SYSTEM_HOME: h("memory-system"),
+    fs.mkdirSync(this.temp, { recursive: true })
+    const env = { ...process.env, XDG_CONFIG_HOME: h("config"), XDG_DATA_HOME: h("data"), XDG_CACHE_HOME: h("cache"), XDG_STATE_HOME: h("state"), MEMORY_SYSTEM_HOME: h("memory-system"), TEMP: this.temp, TMP: this.temp, TMPDIR: this.temp,
       KILO_DISABLE_AUTOUPDATE: "1", KILO_SERVER_PASSWORD: this.pass, KILO_SERVER_USERNAME: "kilo", NO_PROXY: [process.env.NO_PROXY, "127.0.0.1", "localhost"].filter(Boolean).join(",") }
     const log = fs.openSync(h("engine.log"), "a")
     this.child = spawn(this.exe, ["serve", "--port", String(this.port), "--hostname", "127.0.0.1"], { cwd: this.project, env, stdio: ["ignore", log, log], windowsHide: true, detached: !WIN })
@@ -146,9 +149,9 @@ export class Kilo {
       await this.api("POST", `/question/${q.id}/reply`, { answers: (q.questions || [1]).map(() => ["Please decide yourself."]) }).catch(() => {})
     }
     for (const p of await this.api("GET", "/permission").catch(() => [])) {
-      const cmd = String(p.metadata?.command || p.patterns?.join(" ") || ""), ok = staysInside(cmd, this.project)
+      const cmd = String(p.metadata?.command || p.patterns?.join(" ") || ""), ok = staysInside(cmd, this.project, this.temp)
       this.asked.push(`${ok ? "allowed" : "refused"}: ${cmd.slice(0, 200)}`)
-      await this.api("POST", `/permission/${p.id}/reply`, ok ? { reply: "once" } : { reply: "reject", message: isInstall(cmd) ? "Please don't install programs on this PC for this. Packages inside the project folder are fine. Use what is there." : "Not allowed: only delete things inside the project folder, named one by one with a path from there." }).catch(() => {})
+      await this.api("POST", `/permission/${p.id}/reply`, ok ? { reply: "once" } : { reply: "reject", message: isInstall(cmd) ? "Please don't install programs on this PC for this. Packages inside the project folder are fine. Use what is there." : "Not allowed: only delete things inside the project folder or the temp folder, named one by one with their path." }).catch(() => {})
     }
   }
   async busy() { return Object.values(await this.api("GET", "/session/status")).filter(s => s.type !== "idle") }
@@ -171,12 +174,13 @@ export class Kilo {
   }
 }
 
-// May this delete command run without the user? Only when every path in it is inside the project folder.
-export function staysInside(cmd, project) {
+// May this delete command run without the user? Only when every path in it is inside the project folder or the test's own temp folder.
+export function staysInside(cmd, project, temp) {
   if (isInstall(cmd)) return false
+  if (temp) cmd = cmd.replace(/\$env:(TEMP|TMP)\b/gi, () => temp)
   if (/^\s*format\b|git\s+push|\$env:|\$HOME|%\w+%|~|\.\.|\$\(|`/i.test(cmd)) return false
-  const root = fwd(path.resolve(project)).toLowerCase()
-  const full = [...cmd.matchAll(/["']?((?:[a-z]:|\\\\|(?<![\w.*\-:])\/(?=\w{2}))[^"'|;&]*)/gi)].map(m => fwd(m[1].trim()).toLowerCase())
-  if (full.some(p => !(p + "/").startsWith(root + "/") || p === root)) return false
+  const roots = [project, temp].filter(Boolean).map(d => fwd(path.resolve(d)).toLowerCase())
+  const full = [...cmd.matchAll(/["']?((?:[a-z]:|\\\\|(?<![\w.*\-:])\/(?=\w{2}))[^"'|;&]*)/gi)].flatMap(m => m[1].split(/[\s,]+(?=[a-z]:|\\\\|\/\w{2})/i)).map(p => fwd(p.trim()).toLowerCase().replace(/\/+$/, ""))
+  if (full.some(p => !roots.some(r => p.startsWith(r + "/")))) return false
   return !/(^|\s)(\*|\.|\.[\\/]\*?|\/|\\)(\s|$)/.test(cmd.replace(/^\s*\S+/, ""))
 }
