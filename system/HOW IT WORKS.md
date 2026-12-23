@@ -203,6 +203,11 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
   tasks.json, taken from the recorded commands). Looking up a version, a syntax check, an install or a missing tool is no try; a
   failed build is one. A brief with a `TRY FIRST:` line goes out. At most 2 refusals per chat, then the order is added to the
   brief. After a try, or once a builder has worked on the list, the choice is free.
+- A checker ended its test by stopping every Python program on the PC. Plugin: before a command that stops programs (by name,
+  path, port or number), Windows' process list is read. Only programs that a helper's command started may be stopped, or ones the
+  user's request asks to close; otherwise the command is refused and the helper's own numbers are named. Costs about a second, only
+  for such commands. Not seen: a stop inside a script file, and a program of the user that lost its parent and appeared at the
+  very moment a helper's command ran.
 - Checkers got a shortened request, once with "FAIL only if ...". Plugin: every checker brief now ends with the user's request
   word for word, plus what they said later (`later` in tasks.json).
 - One PASS ticked off every task in progress. Plugin: with several tasks in progress each needs its own `T3: OK` line; an OK

@@ -615,6 +615,42 @@ console.log("Big jobs in parts, and no wish lost")
   ok(!/drawings and animations/.test(r.split("# Task list")[0]), "a wish that became a task is no longer listed")
 }
 
+console.log("Helpers only stop programs they started")
+if (process.platform === "win32") {
+  const cp = await import("node:child_process")
+  const x = await plugin.server({ ...ctx, directory: PROJ })
+  sessions.own1 = { parentID: "s1" }
+  await x["chat.message"]({ sessionID: "own1", agent: "checker" }, { parts: [{ type: "text", text: "check it. Close own-asked first." }] })
+  const name = "own-test-prog", exe = path.join(tmp, name + ".exe"), exe2 = path.join(tmp, "own-asked.exe")
+  for (const f of [exe, exe2]) fs.copyFileSync("C:/Windows/System32/PING.EXE", f)
+  const run = async (command, act) => {
+    try { await x["tool.execute.before"]({ sessionID: "own1", tool: "bash" }, { args: { command } }) } catch (e) { return String(e.message) }
+    const r = act ? act() : ""
+    await x["tool.execute.after"]({ sessionID: "own1", tool: "bash", args: { command } }, { output: "", metadata: { exit: 0 } })
+    return r || ""
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const users = [exe, exe2].map((f) => cp.spawn(f, ["-n", "120", "127.0.0.1"], { stdio: "ignore", windowsHide: true }))   // stands for a program of the user
+  await wait(2500)
+  let mine = 0
+  try {
+    mine = +(await run("start it", () => cp.execFileSync("powershell.exe", ["-NoProfile", "-Command", `(Start-Process '${exe}' -ArgumentList '-n','120','127.0.0.1' -WindowStyle Hidden -PassThru).Id`], { encoding: "utf8" })))
+    const [u, askedFor] = users.map((c) => c.pid)
+    const byName = [`Stop-Process -Name ${name} -Force`, `Get-Process ${name} -ErrorAction SilentlyContinue | Stop-Process -Force`, `taskkill /F /IM ${name}.exe 2>$null`,
+      `Get-Process | Where-Object { $_.ProcessName -match '${name}' } | Stop-Process -Force`, `$ps = Get-Process ${name}; foreach ($p in $ps) { Stop-Process -Id $p.Id -Force }`]
+    const all = await Promise.all(byName.map((c) => run(c)))
+    ok(all.every((r) => r.includes(`number ${u}`) && r.includes(`Stop-Process -Id ${mine}.`)), "stopping by name is refused in five spellings while the user has the same program open, and the helper's own number is named")
+    const [one, other, both, quiet, none, every] = await Promise.all([run(`Stop-Process -Id ${mine} -Force`), run(`taskkill /PID ${u} /F`), run(`Stop-Process -Id ${mine},${u}`),
+      run("Stop-Process -Name own-asked"), run("Stop-Process -Name no-such-program-here"), run("Get-Process | Stop-Process")])
+    ok(one === "" && /did not start/.test(other) && /did not start/.test(both), "...its own program may be stopped by number, the user's may not")
+    ok(quiet === "" && none === "" && /without saying which/.test(every), "...a program the user asked to close and a name nobody runs are fine, \"every program\" is not")
+    ok(await run("$p = Start-Process app -PassThru; Start-Sleep 5; if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }") === "" && await run("Select-String kill notes.md") === "", "start, wait and stop in one command goes through, and so does the word \"kill\"")
+    users[0].kill(); await wait(500)
+    ok(await run(byName[0]) === "", "...once only the helper's own copy runs, its name is fine too")
+    ok(/did not start/.test(await run(`Stop-Process -Id ${process.pid}`)), "Kilo itself can't be stopped")
+  } finally { for (const c of users) c.kill(); try { if (mine) process.kill(mine) } catch {} }
+} else console.log("  (skipped: needs Windows)")
+
 console.log("Moved project folders")
 {
   const reg = `${HOME}/memory/projects/_folders.json`, folders = () => JSON.parse(read(reg))

@@ -634,6 +634,92 @@ function browserMisuse(cmd, cwd) {
   return ""
 }
 
+// ------------------------------------------------------------------ helpers only stop programs they started
+// Seen: to end its own test a checker stopped EVERY Python program on the PC, the user's too. Whose program it is, is
+// looked up in Windows' own process list (who started it and when), not guessed from its name.
+const STOP_RE = /\b(?:stop-process|spps|taskkill|pkill|killall|kill-port)\b|\.kill\(|(?:^|[;&|{(\n"'])\s*kill\s|\bwmic\b[^;\n]*\bprocess\b[^;\n]*\b(?:delete|terminate)\b|\bInvoke-CimMethod\b[^;\n]*\bTerminate\b/i
+const SHELLS_RE = /^(?:powershell|pwsh|cmd|bash|sh|zsh)(?:\.exe)?$/i
+const plain = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const wild = (x) => new RegExp("^" + x.replace(/\.exe$/i, "").split(/[*%]/).map(plain).join(".*") + "$", "i")
+const asRe = (x) => { try { return new RegExp(x, "i") } catch { return new RegExp(plain(x), "i") } }
+// What a command would stop: names, parts of a path or command line, process numbers, ports. null = it stops nothing.
+function stopTargets(cmd) {
+  const c = String(cmd || "")
+  if (!STOP_RE.test(c)) return null
+  const t = { names: [], lines: [], pids: [], ports: [], all: false }
+  const statements = c.split(/;|\n|&&/), kills = statements.filter((x) => STOP_RE.test(x))
+  // "$p | Stop-Process": see where $p came from
+  const text = [...kills]
+  for (const k of kills) for (const m of k.matchAll(/\$(?!_\b)(\w+)/g))
+    text.push(...statements.filter((x) => !kills.includes(x) && new RegExp(`\\$${m[1]}\\s*=[^=]|\\bforeach\\s*\\(\\s*\\$${m[1]}\\s+in\\b`, "i").test(x)))
+  const list = (x) => x.split(",").map((y) => y.trim().replace(/^["'@(]+|["')]+$/g, "")).filter((y) => y && !/^[$-]/.test(y))
+  const NAMES = `((?:"[^"]*"|'[^']*'|[^\\s"'|;,(){}]+)(?:\\s*,\\s*(?:"[^"]*"|'[^']*'|[^\\s"'|;,(){}]+))*)`
+  const count = () => t.names.length + t.lines.length + t.pids.length + t.ports.length
+  const not = (op) => /^-[ci]?n(?:ot|e)/i.test(op)
+  for (const x of new Set(text)) {
+    const had = count()
+    const each = (re, f) => { for (const m of x.matchAll(re)) f(m) }
+    each(new RegExp(`\\b(?:get-process|gps|stop-process|spps)\\b[^|;{}]*?\\s-(?:name|processname)\\s+${NAMES}`, "gi"), (m) => t.names.push(...list(m[1]).map(wild)))
+    each(new RegExp(`\\b(?:get-process|gps)\\s+(?!-)${NAMES}`, "gi"), (m) => t.names.push(...list(m[1]).map(wild)))
+    each(/\s\/im\s+["']?([^\s"']+)/gi, (m) => t.names.push(wild(m[1])))
+    each(/imagename\s+eq\s+([^\s"']+)/gi, (m) => t.names.push(wild(m[1])))
+    each(/\b(?:pkill|killall)\s+((?:-\S+\s+)*)["']?([^\s"';|-][^\s"';|]*)/gi, (m) => (/-\w*f/.test(m[1]) ? t.lines : t.names).push(asRe(m[2])))
+    each(/\b(?:process)?name\s*(-\w+|=|\blike\b)\s*\\?["']+([^"'\\]+)/gi, (m) => { if (!not(m[1])) t.names.push(/match/i.test(m[1]) ? asRe(m[2]) : wild(m[2])) })
+    each(/\b(?:path|commandline|executablepath|mainwindowtitle)\s*(-\w+|\blike\b)\s*["']([^"']+)/gi, (m) => {
+      if (!not(m[1])) t.lines.push(/match/i.test(m[1]) ? asRe(m[2]) : new RegExp(m[2].replace(/^[*%]+|[*%]+$/g, "").split(/[*%]/).map(plain).join(".*"), "i"))
+    })
+    each(/(?:\s-id\s+|\s\/pid\s+|\b(?:stop-process|spps|kill)\s+(?:-(?!id\b)\w+\s+)*)(\d+(?:\s*,\s*\d+)*)\b/gi, (m) => t.pids.push(...m[1].split(",").map(Number)))
+    each(/\b(?:kill-port\s+)(\d{2,5})\b|-localport\s+(\d{2,5})\b/gi, (m) => t.ports.push(+(m[1] || m[2])))
+    // every process, or picked by something we can't read (a start time, a size)
+    if (had === count() && /\b(?:get-process|gps)\b(?!\s+-id\b)|win32_process/i.test(x)) t.all = true
+  }
+  return t.all || count() ? t : null
+}
+// Windows' list of running programs: number, who started it, when, name, program file and command line.
+function runningPrograms() {
+  const ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $z=[datetime]'1970-01-01'; " +
+    "Get-CimInstance Win32_Process | Select-Object @{n='pid';e={$_.ProcessId}},@{n='parent';e={$_.ParentProcessId}},@{n='at';e={if($_.CreationDate){[int64]($_.CreationDate.ToUniversalTime()-$z).TotalMilliseconds}else{0}}}," +
+    "@{n='name';e={$_.Name}},@{n='file';e={[string]$_.ExecutablePath}},@{n='line';e={[string]$_.CommandLine}} | ConvertTo-Json -Compress"
+  return new Promise((done) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 20000, windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, (err, so) => {
+    try { done(new Map(JSON.parse(so).map((p) => [p.pid, p]))) } catch { done(null) }
+  }))
+}
+function portOwners(ports) {
+  return new Promise((done) => execFile("netstat.exe", ["-ano"], { timeout: 10000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, so) =>
+    done([...String(so || "").matchAll(/^\s*TCP\s+\S+:(\d+)\s+\S+:0\s+\S+\s+(\d+)\s*$/gm)].filter((m) => ports.includes(+m[1])).map((m) => +m[2]))))
+}
+// Started by a command of a helper: its parents lead to a shell Kilo opened for one, or it appeared while one ran and its
+// parent is gone (Start-Process), or it is a program from the project folder that nobody else's program opened.
+function startedHere(p, all, own, depth = 0) {
+  if (!p || depth > 30 || p.pid === own.kilo) return false
+  const during = own.windows.some((w) => p.at >= w.from - 1000 && p.at <= (w.to || Infinity) + 1000)
+  const up = all.get(p.parent)
+  if (up && up.pid !== p.pid && up.at <= p.at + 1000) return up.pid === own.kilo ? SHELLS_RE.test(p.name) && during : startedHere(up, all, own, depth + 1)
+  const slash = (x) => String(x || "").replace(/\\/g, "/").toLowerCase()
+  return during || slash(p.file).startsWith(slash(own.folder).replace(/\/?$/, "/"))
+}
+async function stopsForeign(cmd, own, request) {
+  const t = stopTargets(cmd)
+  if (!t) return ""
+  const HOW = "Stop only what you started, by its number: keep it when you start it ($p = Start-Process ... -PassThru) and end with Stop-Process -Id $p.Id."
+  if (t.all) return `this would stop programs without saying which. ${HOW}`
+  const byName = t.names.length + t.lines.length > 0
+  const all = process.platform === "win32" ? await runningPrograms() : null
+  if (!all) return byName ? `this stops every program with that name, also the user's. ${HOW}` : ""
+  const pids = new Set(t.pids.concat(t.ports.length ? await portOwners(t.ports) : []))
+  const short = (p) => p.name.replace(/\.exe$/i, "")
+  const hit = [...all.values()].filter((p) => pids.has(p.pid) || (byName &&
+    (!t.names.length || t.names.some((r) => r.test(short(p)))) && (!t.lines.length || t.lines.some((r) => r.test(p.file) || r.test(p.line)))))
+  // The user may ask for it in their own words: "close Notepad first".
+  const asked = (p) => new RegExp(`\\b(?:close|stop|kill|quit|end|restart)\\b[^.\\n]{0,60}\\b${plain(short(p))}\\b`, "i").test(request || "")
+  const mine = [], theirs = []
+  for (const p of hit) (startedHere(p, all, own) || asked(p) ? mine : theirs).push(p)
+  if (!theirs.length) return ""
+  return `this would stop programs you did not start: ${theirs.slice(0, 6).map((p) => `${p.name} (number ${p.pid})`).join(", ")}${theirs.length > 6 ? ` and ${theirs.length - 6} more` : ""}. They may be the user's. ` +
+    (mine.length ? `These were started here, so you may stop them: Stop-Process -Id ${mine.slice(0, 12).map((p) => p.pid).join(",")}. ` : "None of them was started here. ") + HOW +
+    " If one of the others is in the way, leave it running and say so in your report."
+}
+
 // ------------------------------------------------------------------ what the AI is told
 // Reports of helpers that were stopped halfway (Stop button, Kilo or the PC closed). They are written while the helper
 // works, so nothing it found is lost: before, two stopped helpers in a row left nothing, and the third one was sent out
@@ -716,6 +802,7 @@ const server = async (ctx) => {
   log(`loaded for folder ${win(normDir(dir))} -> memory/projects/${project.slug}`)
 
   const sessions = new Map()
+  const cmdWindows = []            // when this folder's chats ran commands: what appeared then is theirs
   const changedFiles = new Set()
   const sessionEdits = new Map()   // helper chat id -> files it changed (so a notes-only builder doesn't undo a code check)
   const agentModes = {}
@@ -1092,9 +1179,20 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         log(`blocked a command: ${oneLine(a.command, 200)}`)
         throw new Error(`Blocked by the Memory System: ${why} To check a web page, use the page_check tool (one run per fix; it closes its browser itself). How a page LOOKS is for the user to judge: ask them to open it.`)
       }
+      let foreign = ""
+      try { foreign = await stopsForeign(a.command, { kilo: process.pid, windows: cmdWindows, folder: project.dir }, `${loadTasks(project).request}\n${(st && st.request) || ""}`) }
+      catch (e) { log("could not check whose program a command stops: " + e) }
+      if (foreign) {
+        log(`refused a command that stops other programs: ${oneLine(a.command, 200)}`)
+        throw new Error(`Refused by the Memory System: ${foreign}`)
+      }
+      endWindow(input)                                     // a command that was aborted never reported its end
+      cmdWindows.push({ chat: input.sessionID, from: Date.now(), to: 0 })
+      if (cmdWindows.length > 400) cmdWindows.shift()
     },
 
     "tool.execute.after": safe("tool.execute.after", async (input, output) => {
+      if (input.args && typeof input.args.command === "string") endWindow(input)
       if (input.tool === "bash" && input.args && output) noteKilled(input.args, output)
       const helperChat = input.sessionID && sessions.has(input.sessionID) && isHelperSession(S(input.sessionID))
       const cap = helperChat ? HELPER_TOOL_OUTPUT : MAX_ONE_TOOL_OUTPUT
@@ -1313,6 +1411,9 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     const { files, code } = projectSize(project.dir)
     return code && (files > BIG_FILES || (job && remake))
   }
+
+  // ---- whose program is it: a chat's command is over
+  function endWindow(input) { for (const w of cmdWindows) if (!w.to && w.chat === input.sessionID) w.to = Date.now() }
 
   // ---- a big job goes to the builders in parts
   function batchTooBig(brief) {
