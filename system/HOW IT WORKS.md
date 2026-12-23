@@ -203,3 +203,8 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
   counts even when another task fails. Missing lines are asked for once, then the overall verdict counts with a warning.
 - Checkers ran only the builder's own test modes, so a menu that closed the program on a click passed. Checker reports now need
   a `LIKE THE USER:` line. The plugin sees that the line is there, not whether it is true.
+- All seven goals went to one builder because the model called the job small. Plugin: with nothing built yet, or more than 200
+  files, a builder brief may cover at most 3 tasks that no builder has worked on (2 refusals per chat, then it goes out with a
+  warning). Small existing projects may still be batched, and so may fixes to tasks that were already built.
+- Only the numbered goals became tasks. Plugin: `start`/`add` list the parts of the request that no task mentions, and once more
+  before the last task is closed. It is word matching: it can list a line too many, and the model decides.
