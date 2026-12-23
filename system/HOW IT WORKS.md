@@ -203,6 +203,14 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
   tasks.json, taken from the recorded commands). Looking up a version, a syntax check, an install or a missing tool is no try; a
   failed build is one. A brief with a `TRY FIRST:` line goes out. At most 2 refusals per chat, then the order is added to the
   brief. After a try, or once a builder has worked on the list, the choice is free.
+- The third run did try, for two minutes: an old project file, one source file, nothing repaired, "won't build". Changes:
+  - Our own reminders pushed it to stop ("no file changed yet, stop investigating"). Helpers that try existing code get none, a
+    build or run now counts as progress for every builder, and the texts no longer offer "report what blocks you" as the way out.
+  - A try counts when it ran without errors, or when something was repaired after an error and it was run again (`tries`, `tried`
+    in tasks.json). A failed try gets one line in the helper's own chat: the error names the next step. If the next brief gives
+    up anyway, the coordinator is asked once; the same brief sent again goes out.
+  - A brief without task numbers is measured by how many open tasks its words cover (half of a task's own words).
+  - Wishes that are in no task are added to each builder's brief, so nothing depends on the model copying them.
 - A checker ended its test by stopping every Python program on the PC. Plugin: before a command that stops programs (by name,
   path, port or number), Windows' process list is read. Only programs that a helper's command started may be stopped, or ones the
   user's request asks to close; otherwise the command is refused and the helper's own numbers are named. Costs about a second, only

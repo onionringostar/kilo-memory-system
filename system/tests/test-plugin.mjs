@@ -341,6 +341,10 @@ ok(await tryCall("bk", "bash", { command: 'Get-Content "a.h" -TotalCount 40' }) 
 ok(await tryCall("bk", "bash", { command: '$m="C:\\x"; Select-String -Path "$m\\a.h" -Pattern y' }) === "refused", "...also with a variable in front")
 ok(await tryCall("bk", "bash", { command: "cmd /c build_dlls.bat" }) === "ran", "...but running the build is allowed")
 ok(await tryCall("bk", "write", { filePath: PROJ + "/b.bat", content: "x" }) === "ran", "...and writing a file is allowed")
+sessions.bk3 = { parentID: "s1" }; await say("bk3", "builder", "make the harness faster")
+nudged = []
+for (let i = 1; i <= 30; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bk3", tool: "bash", args: { command: i % 10 ? "dir" : "cmd /c build.bat" } }, o); if (/no file changed/.test(o.output)) nudged.push(i) }
+ok(!nudged.length, "a builder that keeps building is working: no reminder")
 await h["tool.execute.after"]({ sessionID: "bk", tool: "write", args: { filePath: PROJ + "/b.bat" } }, { output: "ok" })
 ok(await tryCall("bk", "read", { filePath: "x" }) === "ran", "once a file is changed, reading works again")
 ok(await tryCall("bk2", "read", { filePath: "x" }) === "ran", "a builder that changed a file early is never refused")
@@ -572,9 +576,10 @@ console.log("Big jobs in parts, and no wish lost")
     await x["chat.message"]({ sessionID: id, agent: "coordinator" }, { parts: [{ type: "text", text: REQ }] })
     const tasks = (a) => x.tool.tasks.execute(a, { sessionID: id })
     const first = await tasks({ action: "start", request: REQ, items: goals })
-    const send = async (prompt) => { const o = { args: { subagent_type: "builder", prompt } }; try { await x["tool.execute.before"]({ sessionID: id, tool: "task" }, o); return o.args.prompt } catch (e) { return "REFUSED " + e.message } }
+    const full = async (prompt) => { const o = { args: { subagent_type: "builder", prompt } }; try { await x["tool.execute.before"]({ sessionID: id, tool: "task" }, o); return o.args.prompt } catch (e) { return "REFUSED " + e.message } }
+    const send = async (prompt) => (await full(prompt)).split("\n\n[Memory System - the user also wrote this")[0]
     const back = (subagent_type, output) => x["tool.execute.after"]({ sessionID: id, tool: "task", args: { subagent_type, prompt: "p" } }, { output })
-    return { x, tasks, first, send, back }
+    return { x, tasks, first, send, full, back }
   }
   const all = async (j, status) => { for (let id = 1; id <= 5; id++) await j.tasks({ action: "update", id, status }) }
   const b = await job(big, "big1")
@@ -586,10 +591,26 @@ console.log("Big jobs in parts, and no wish lost")
   ok(/^REFUSED.*TRY FIRST:/.test(await b.send("TASK T1: a new program. The old code is too old - remake, don't port it.")), "a big job on existing code: the first builder is refused when nobody has built or run that code")
   ok(/Do not write a replacement in this step/.test(await b.send("TRY FIRST: build the old code on a copy")), "...a brief that tries it first goes out, with the order spelled out")
   await b.back("builder", "I read the project files. Too old.")
-  for (const [c, out] of [["python --version", "3.12"], ["Get-Content build.bat", "x"], ["Copy-Item build.bat F:/copy/build.bat", ""], ["pip install scons", "ok"], ["msbuild old.sln", "'msbuild' is not recognized as an internal or external command"]]) await ran(c, out, 0)
+  for (const [c, out] of [["python --version", "3.12"], ["Get-Content build.bat", "x"], ["Copy-Item build.bat F:/copy/build.bat", ""], ["pip install scons", "ok"], [`cmd /c "call vcvarsall.bat x86 >nul"`, ""], ["msbuild old.sln", "'msbuild' is not recognized as an internal or external command"]]) await ran(c, out, 0)
   ok(!list().tried && /^REFUSED/.test(await b.send("TASK T1: write the new menu")), "...a version, a copy, an install or a missing tool is no try, and neither is a report without one")
   await ran("Copy-Item old F:/copy -Recurse; & \"C:\\Program Files\\VS\\MSBuild.exe\" F:/copy/old.sln /m", "error C1083: cannot open include file", 1)
-  ok(/MSBuild/.test((list().tried || {}).command) && await b.send("TASK T1: remake the menu, we chose that") === "TASK T1: remake the menu, we chose that", "...after a real build, also a failed one, the choice is free")
+  const give = "TASK T1: remake the menu, we chose that"
+  let q = await b.send(give)
+  ok(!list().tried && /^REFUSED.*\(once\).*C1083.*not that it can't/.test(q) && await b.send(give) === give, "...one failed build with nothing repaired is asked about once, then the choice is free")
+  // The helper that tries: no "stop investigating", the error is the next step, and repairing it settles the question.
+  sessions.ses_t = { parentID: "big1" }
+  await b.x["chat.message"]({ sessionID: "ses_t", agent: "builder" }, { parts: [{ type: "text", text: "TASK: TRY FIRST - build the old code on a copy. Stop after the first blocking error." }] })
+  const t1 = async (tool, args, output, exit) => { const o = { output, metadata: { exit } }; await b.x["tool.execute.before"]({ sessionID: "ses_t", tool }, { args }); await b.x["tool.execute.after"]({ sessionID: "ses_t", tool, args }, o); return o.output }
+  let nag = ""
+  for (let i = 0; i < 20; i++) nag += await t1("read", { filePath: "x" }, "y")
+  ok(!/Memory System/.test(nag), "a helper that tries existing code is not told to stop looking, and its reading is not refused")
+  q = await t1("bash", { command: "msbuild copy/old.sln | Select-Object -First 9" }, "a.c(3): error C2440: 'return'", 0)
+  ok(/names the next step/.test(q) && !list().tried, "...a failed build (seen in the output, the exit code said 0) points to the next step")
+  await t1("edit", { filePath: big + "/f1.c" }, "ok")
+  q = await t1("bash", { command: "msbuild copy/old.sln" }, "b.c(9): error C2065: 'x'", 1)
+  ok(!/names the next step/.test(q) && /old.sln/.test((list().tried || {}).command), "...repaired and built again: that is a real try, also when errors are left")
+  q = await b.full("TASK T1: the menu")
+  ok(/the user also wrote this/.test(q) && /Never change anything inside the Art folder/.test(q) && !/friend of mine/.test(q), "a builder gets the user's words that no task holds")
   b.first = b.first.split("# Task list")[0]            // the list below it repeats the whole request
   ok(/Art folder for the pieces/.test(b.first) && /Never change anything inside/.test(b.first) && !/- the menu opens/.test(b.first) && !/friend of mine/.test(b.first), "start lists the wishes no task mentions, without the goals or the background")
   ok(/^REFUSED.*5 tasks at once/.test(await b.send("TASK T1-T5 (batch): build it all")), "a big project: one builder for T1-T5 is refused, also when they are not set to doing")
@@ -598,6 +619,9 @@ console.log("Big jobs in parts, and no wish lost")
   await all(b, "doing")
   ok(/^REFUSED/.test(await b.send("build")), "...five tasks set to doing are refused too")
   ok(/part by part/.test(await b.send("build")), "...and after two refusals it goes out with a warning (no endless loop)")
+  const w = await job(mk("whole-app"), "whole1")
+  ok(/^REFUSED.*5 tasks at once/.test(await w.send("Build the complete program: menu that opens, a puzzle starts, pieces snap together, score saved, sound plays.")) &&
+    await w.send("Write the sound module: effects and music, one file.") === "Write the sound module: effects and music, one file.", "a brief without task numbers is measured by what it asks for")
   const s = await job(small, "small1"); await all(s, "doing")
   ok(/^REFUSED.*TRY FIRST:/.test(await s.send("Make a new program from scratch")), "a small project: only a brief that replaces it needs a try first")
   ok(await s.send("TASK T1-T5: five small changes") === "TASK T1-T5: five small changes", "a small existing project may still be done in one batch")
@@ -621,7 +645,7 @@ if (process.platform === "win32") {
   const x = await plugin.server({ ...ctx, directory: PROJ })
   sessions.own1 = { parentID: "s1" }
   await x["chat.message"]({ sessionID: "own1", agent: "checker" }, { parts: [{ type: "text", text: "check it. Close own-asked first." }] })
-  const name = "own-test-prog", exe = path.join(tmp, name + ".exe"), exe2 = path.join(tmp, "own-asked.exe")
+  const name = `own-test-prog-${process.pid}`, exe = path.join(tmp, name + ".exe"), exe2 = path.join(tmp, "own-asked.exe")
   for (const f of [exe, exe2]) fs.copyFileSync("C:/Windows/System32/PING.EXE", f)
   const run = async (command, act) => {
     try { await x["tool.execute.before"]({ sessionID: "own1", tool: "bash" }, { args: { command } }) } catch (e) { return String(e.message) }
