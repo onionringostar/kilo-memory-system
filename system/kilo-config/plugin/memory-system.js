@@ -73,6 +73,16 @@ const CANT_RE = /\b(?:can(?:no|')?t|can not|won'?t|will not|wouldn'?t|would not|
 const INSTEAD_RE = /\b(?:instead|remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replac\w*|fall ?back|alternative\w*|substitut\w*|skip\w*|drop(?:ped|ping)?|leave out|stub\w*|mock\w*|simplif\w*)\b/i
 const UNSURE_RE = /\b(?:if|when|unless|whether|in case|should)\b[^.\n;]{0,60}$/i          // "if it can't be built, ..." is a plan, not a claim
 const MAX_CANT_REFUSALS = 2     // per chat; after that the brief goes out with an order to try first (never a dead end)
+// The rule above only knows some words. Seen a day later: "the engine is too old - remake, don't port it", and again nobody had
+// tried. So before the first builder of a big job starts, a helper must really have built or run what is already
+// in the folder - whatever the brief says. The recorded commands decide, not the wording. (Looking up a version, installing
+// a tool or only checking the syntax is no try.)
+const REAL_TRY_RE = /(?:^|[\s;&|"'\\/(])(?:(?:ms|x)build|devenv|cl|clang(?:\+\+|-cl)?|gcc|g\+\+|csc|vbc|javac|rustc|tsc|cmake|ninja|n?make|gradlew?|mvnw?|ant|scons|meson)(?:\.(?:exe|com|bat|cmd))?["']?(?:\s|$)|\b(?:cargo|go|dotnet|swift|zig|flutter) (?:build|run|test|publish)\b|\b(?:npm|pnpm|yarn|bun) (?:start|test|run|dev|build)\b|\bpytest\b|\bpython[\d.]*(?:\.exe)?["']? -m (?!pip\b|py_compile\b|venv\b)\w|\.{1,2}[\\/][^\s"';|&<>]*\.exe\b|\b(?:python[\d.]*|py|node|deno|bun|ruby|php|perl|lua|java|pwsh|powershell)(?:\.exe)?["']?\s[^|;&\n]*[\w)-]\.(?:py|[cm]?[jt]s|rb|php|pl|lua|jar|ps1)\b|^\s*(?:cmd(?:\.exe)? \/c\s+|Start-Process\s+(?:-FilePath\s+)?|call\s+|&\s*)?["']?(?:\.{1,2}[\\/]|[a-z]:[\\/])?[^\s"';|&<>]*\.(?:bat|cmd|ps1|sh)\b/i
+const NO_TRY_RE = /(?:^|\s)(?:--?version|-V|--help|\/\?)(?:\s|$)|\bpy_compile\b|\bvcvars\w*|\bVsDevCmd\b|\bnode\s+(?:--check|-c)\b|\b(?:winget|choco|scoop|pip3?|vcpkg)\s+(?:install|list|search|show|download)\b/i
+const NOT_STARTED_RE = /is not recognized as|command not found|CommandNotFoundException|cannot find the (?:path|file) specified|No such file or directory|MSB1009/i
+const REMAKE_RE = /\b(?:remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replacement|port(?:ed|ing)?)\b/i
+const TRY_FIRST_RE = /^\W*TRY FIRST\b/m
+const MAX_TRY_REFUSALS = 2
 // One helper gets at most this many not-yet-built tasks when the job is big. "Big" is measured, not judged by the model:
 // it called a 3,600-file project "small" and gave one builder all seven goals. Small existing projects may be batched
 // (that halved the time in the benchmark).
@@ -722,7 +732,25 @@ const server = async (ctx) => {
     const code = output && output.metadata && output.metadata.exit
     const said = (String((output && output.output) || "").match(/\b(?:EXIT(?:CODE)?|exit code)\s*[:=]\s*(-?\d+)/i) || [])[1]
     s.ran = (s.ran || []).concat({ command: oneLine(command, 140), exit: said !== undefined ? said : code, at: s.toolsTotal || 0, writes: SHELL_WRITE_RE.test(command) }).slice(-40)
+    noteRealTry(s, command, String((output && output.output) || ""))
     return true
+  }
+  // Remember (in tasks.json, so also after a restart) that a helper really tried what is in the folder.
+  function noteRealTry(s, command, said) {
+    if (!isHelperSession(s)) return
+    // Each part of a command line on its own: "copy the folder; build it" is a try, "copy build.bat" is not.
+    if (!command.split(/[;\n|]|&&/).some((c) => REAL_TRY_RE.test(c) && !NO_TRY_RE.test(c) && !READ_ONLY_CMD_RE.test(c) && !SHELL_WRITE_RE.test(c) && !/^\s*(?:copy|xcopy|robocopy|move|del|cp|mv|rm|git)\b/i.test(c))) return
+    if (said.length < 1500 && NOT_STARTED_RE.test(said)) return            // the tool was missing: nothing was tried
+    // Running a program this helper has just written says nothing about what was there (a build script it wrote does).
+    const own = [...sessionEdits.values()].flatMap((e) => [...e]).map((f) => path.basename(f).toLowerCase()).filter((f) => !/\.(?:bat|cmd|ps1|sh)$/.test(f))
+    if (own.some((f) => command.toLowerCase().includes(f))) return
+    markTried(command)
+  }
+  function markTried(what) {
+    const t = loadTasks(project)
+    if (t.tried) return
+    t.tried = { command: oneLine(what, 200), at: stamp() }
+    saveTasks(project, t)
   }
   function helperFacts(id) {
     const s = sessions.get(id)
@@ -1030,6 +1058,20 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           a.prompt += `\n\n[Memory System: "${oneLine(claim, 200)}" was never tried. Try it for real first, and report the exact command and error, or that it worked.]`
           log("a brief still says something can't be done without a try: told the helper to try it first")
         }
+        if (a.subagent_type === "builder" && st && (st.tryRefused || 0) <= MAX_TRY_REFUSALS && nothingTried(a.prompt)) {
+          const order = "[Memory System: nobody has tried what is already in this folder. Do that first, on a copy: find or install the tools, build or run it, fix the first errors, " +
+            "and report the exact commands and errors, how much of it works, and what is still missing. Do not write a replacement in this step.]"
+          if (TRY_FIRST_RE.test(a.prompt)) { a.prompt += "\n\n" + order; const t = loadTasks(project); t.tryAsked = true; saveTasks(project, t) }
+          else {
+            st.tryRefused = (st.tryRefused || 0) + 1
+            log(`${st.tryRefused <= MAX_TRY_REFUSALS ? "refused a brief" : "let a brief go out"}: no helper has built or run what is already in the folder`)
+            if (st.tryRefused <= MAX_TRY_REFUSALS) throw new Error("Refused by the Memory System: this folder already has source code, and no helper has built or run any of it yet. " +
+              "Reading it is not trying it, and \"too old\" is an opinion. Send a builder whose brief has a line starting with \"TRY FIRST:\" - build or run what is there, on a copy: find or install the tools, " +
+              "fix the first errors, report the exact commands, the errors and how much works. Then plan with that result: keep the original, repair it, or choose another way if the user allows it. " +
+              "If you told the user it can't be done, correct that: it was not tried.")
+            a.prompt += "\n\n" + order.replace("Do not write a replacement in this step.", "Go on with the rest of this brief only after that.")
+          }
+        }
         if (a.subagent_type === "builder" && st) {
           const why = batchTooBig(a.prompt)
           if (why) {
@@ -1260,6 +1302,16 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     const ran = [...sessions.values()].flatMap((x) => (x.ran || []).map((r) => flat(r.command)))
     const saved = () => { try { return fs.readdirSync(project.reports).slice(-20).map((f) => flat(read(`${project.reports}/${f}`))).join("\n") } catch { return "" } }
     return tried.some((c) => ran.some((r) => r.includes(c)) || saved().includes(c)) ? "" : claim
+  }
+
+  // ---- before the first builder of a big job: was anything that is already here ever built or run?
+  function nothingTried(brief) {
+    const t = loadTasks(project)
+    if (t.tried || (!t.tryAsked && t.items.some((i) => i.built || i.status === "done"))) return false    // a try that ran nothing is no try
+    const job = t.items.length >= CHECKED_JOB_SIZE, remake = REMAKE_RE.test(String(brief || ""))
+    if (!job && !remake) return false
+    const { files, code } = projectSize(project.dir)
+    return code && (files > BIG_FILES || (job && remake))
   }
 
   // ---- a big job goes to the builders in parts
@@ -1529,6 +1581,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           for (const e of args.checks || []) a.push("--eval", String(e))
           if (args.screenshot) a.push("--shot", path.resolve(dir, String(args.screenshot)))
           log(`page_check ${win(target)}`)
+          markTried(`page_check ${target}`)
           let r = await run("node", a, dir, 150000)
           if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, 150000)
           return r.out || ("The page check could not run: " + oneLine(r.err, 500))

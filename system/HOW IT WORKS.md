@@ -197,6 +197,12 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
 - "It can't be built" was never tried: a report said "unlikely", the next brief said "cannot". Plugin: a brief that gives up on
   something in favour of a replacement is refused unless it has a ``TRIED: `command` `` line that a helper really ran (at most
   2 refusals per chat, then the helper is told to try first). Words from the user's request and "if it can't ..." are left alone.
+- The next run got past that rule with other words ("too old - remake, don't port it"). Plugin: the second rule looks at what was
+  done, not at what is written. On a job of 3+ tasks in a folder with more than 200 files and source code (or, in a smaller one,
+  when the brief talks of a remake), the first builder is refused until a helper really built or ran something there (`tried` in
+  tasks.json, taken from the recorded commands). Looking up a version, a syntax check, an install or a missing tool is no try; a
+  failed build is one. A brief with a `TRY FIRST:` line goes out. At most 2 refusals per chat, then the order is added to the
+  brief. After a try, or once a builder has worked on the list, the choice is free.
 - Checkers got a shortened request, once with "FAIL only if ...". Plugin: every checker brief now ends with the user's request
   word for word, plus what they said later (`later` in tasks.json).
 - One PASS ticked off every task in progress. Plugin: with several tasks in progress each needs its own `T3: OK` line; an OK
