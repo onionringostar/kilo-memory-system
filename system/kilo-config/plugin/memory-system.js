@@ -81,8 +81,15 @@ const REAL_TRY_RE = /(?:^|[\s;&|"'\\/(])(?:(?:ms|x)build|devenv|cl|clang(?:\+\+|
 const NO_TRY_RE = /(?:^|\s)(?:--?version|-V|--help|\/\?)(?:\s|$)|\bpy_compile\b|\bvcvars\w*|\bVsDevCmd\b|\bnode\s+(?:--check|-c)\b|\b(?:winget|choco|scoop|pip3?|vcpkg)\s+(?:install|list|search|show|download)\b/i
 const NOT_STARTED_RE = /is not recognized as|command not found|CommandNotFoundException|cannot find the (?:path|file) specified|No such file or directory|MSB1009/i
 const REMAKE_RE = /\b(?:remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replacement|port(?:ed|ing)?)\b/i
-const TRY_FIRST_RE = /^\W*TRY FIRST\b/m
+const TRY_FIRST_RE = /\bTRY FIRST\s*[:\-\u2013\u2014]/
+// Did the run fail? The exit code is lost behind a pipe, so the output counts too.
+const RUN_FAILED_RE = /\berror\s*[A-Z]{0,6}\d*\s*:|\bfatal error\b|Traceback \(most recent|\bBUILD FAILED\b|\bunhandled exception\b|\b[1-9]\d* (?:errors?|failed|failures?)\b/i
+// Shell commands that repair something (a copy, a new folder or a log file repairs nothing).
+const REPAIR_RE = /\b(?:Set-Content|Add-Content|WriteAll(?:Text|Lines|Bytes))\b|\bsed\s+-i|\bgit apply\b|\/upgrade\b|\bvcupgrade\b|\b(?:convert|migrate|upgrade)\b|\b(?:winget|choco|scoop|pip3?|npm|pnpm|yarn|vcpkg|dotnet add|nuget)\s+(?:install|add|i|package|restore)\b/i
 const MAX_TRY_REFUSALS = 2
+const TRY_ORDER = "[Memory System: nobody has really tried what is already in this folder. Do that first, on a copy: find or install the tools, then build or run it. " +
+  "The first error is where the work starts, whatever the text above says about stopping early: repair it (convert an old project format, add missing settings or libraries, correct the code) and run it again. " +
+  "Stop when it works, or when you can say what is left after real repairs: how many parts build or run, how many don't, and which kinds of errors remain. Report the exact commands and errors."
 // One helper gets at most this many not-yet-built tasks when the job is big. "Big" is measured, not judged by the model:
 // it called a 3,600-file project "small" and gave one builder all seven goals. Small existing projects may be batched
 // (that halved the time in the benchmark).
@@ -819,20 +826,38 @@ const server = async (ctx) => {
     const code = output && output.metadata && output.metadata.exit
     const said = (String((output && output.output) || "").match(/\b(?:EXIT(?:CODE)?|exit code)\s*[:=]\s*(-?\d+)/i) || [])[1]
     s.ran = (s.ran || []).concat({ command: oneLine(command, 140), exit: said !== undefined ? said : code, at: s.toolsTotal || 0, writes: SHELL_WRITE_RE.test(command) }).slice(-40)
-    noteRealTry(s, command, String((output && output.output) || ""))
+    noteRealTry(s, command, output, said !== undefined ? said : code)
     return true
   }
   // Remember (in tasks.json, so also after a restart) that a helper really tried what is in the folder.
-  function noteRealTry(s, command, said) {
+  function noteRealTry(s, command, output, exit) {
+    const said = String((output && output.output) || "")
     if (!isHelperSession(s)) return
+    if (REPAIR_RE.test(command)) s.repaired = true
     // Each part of a command line on its own: "copy the folder; build it" is a try, "copy build.bat" is not.
-    if (!command.split(/[;\n|]|&&/).some((c) => REAL_TRY_RE.test(c) && !NO_TRY_RE.test(c) && !READ_ONLY_CMD_RE.test(c) && !SHELL_WRITE_RE.test(c) && !/^\s*(?:copy|xcopy|robocopy|move|del|cp|mv|rm|git)\b/i.test(c))) return
+    if (!command.split(/[;\n|&]/).some((c) => REAL_TRY_RE.test(c) && !NO_TRY_RE.test(c) && !READ_ONLY_CMD_RE.test(c) && !SHELL_WRITE_RE.test(c) && !/^\s*(?:copy|xcopy|robocopy|move|del|cp|mv|rm|git)\b/i.test(c))) return
     if (said.length < 1500 && NOT_STARTED_RE.test(said)) return            // the tool was missing: nothing was tried
     // Running a program this helper has just written says nothing about what was there (a build script it wrote does).
-    const own = [...sessionEdits.values()].flatMap((e) => [...e]).map((f) => path.basename(f).toLowerCase()).filter((f) => !/\.(?:bat|cmd|ps1|sh)$/.test(f))
-    if (own.some((f) => command.toLowerCase().includes(f))) return
-    markTried(command)
+    s.lastTryAt = s.toolsTotal || 0
+    if ([...createdFiles].some((f) => !/\.(?:bat|cmd|ps1|sh)$/.test(f) && command.toLowerCase().includes(f))) return
+    const failed = (Number(exit) || 0) !== 0 || RUN_FAILED_RE.test(said)
+    const t = loadTasks(project)
+    if (t.tried) return
+    // Counted by what was done: it ran without errors, or errors were worked on and it was run again. One look at a first
+    // error is no verdict about the whole ("won't build" after two minutes, with nothing repaired).
+    const n = t.tries || (t.tries = { good: 0, bad: 0 })
+    n[failed ? "bad" : "good"]++
+    if (failed) { n.command = oneLine(command, 200); n.error = oneLine((said.match(/[^\n]*(?:error|exception|failed)[^\n]*/i) || [said.slice(-200)])[0], 220) }
+    if (s.tryFailed && s.repaired) t.tried = { command: oneLine(command, 200), at: stamp() }
+    saveTasks(project, t)
+    if (failed) {
+      s.tryFailed = (s.tryFailed || 0) + 1
+      s.repaired = false
+      if (!t.tried && s.tryFailed <= 3 && looksForCause(s) && output && typeof output.output === "string") output.output += "\n\n[Memory System: a first try that fails is normal, and the error names the next step. " +
+        "Repair it on your copy (convert an old project format, add the missing setting or library, correct the code), then run it again.]"
+    }
   }
+  const createdFiles = new Set()      // names of files the helpers made themselves
   function markTried(what) {
     const t = loadTasks(project)
     if (t.tried) return
@@ -852,9 +877,12 @@ const server = async (ctx) => {
     if (files.length && s.lastEditAt && !ran.some((r) => !r.writes && r.at > s.lastEditAt)) out.push("Nothing was run after the last file change, so that change is untested.")
     return out.map((l) => "- " + l).join("\n")
   }
-  const looksForCause = (s) => DIAGNOSE_RE.test(s.brief || "")
+  // Bug hunts and first tries of existing code: looking, building and reading errors IS the job. (Seen: a helper sent to try
+  // an old build was told "no file changed yet, stop investigating", and gave up after two minutes with nothing repaired.)
+  const looksForCause = (s) => DIAGNOSE_RE.test(s.brief || "") || TRY_FIRST_RE.test(s.brief || "") || String(s.brief || "").includes(TRY_ORDER)
+  const idleCalls = (s) => (s.toolsTotal || 0) - (s.lastTryAt || 0)       // a build or a run is progress: counting starts again
   const readingBlocked = (s, id, tool, args) => {
-    if (s.agent !== "builder" || looksForCause(s) || (s.toolsTotal || 0) < NO_CHANGE_BLOCK || (sessionEdits.get(id) || new Set()).size) return false
+    if (s.agent !== "builder" || looksForCause(s) || idleCalls(s) < NO_CHANGE_BLOCK || (sessionEdits.get(id) || new Set()).size) return false
     if (READ_TOOLS.has(tool)) return true
     return tool === "bash" && !!args && typeof args.command === "string" && READ_ONLY_CMD_RE.test(args.command)
   }
@@ -871,13 +899,13 @@ const server = async (ctx) => {
       return `\n\n[Memory System: ${s.lookups} look-ups in a row without running anything. Write down in two or three lines what is now certain, ` +
         "what is ruled out and what is only a guess. Then take the step that decides it: run it, add a trace, or make the fix.]"
     }
-    if (s.toolsTotal === NO_CHANGE_FIRST) return `\n\n[Memory System: ${s.toolsTotal} tool calls and no file changed yet. Stop investigating now: ` +
-      "make the first, smallest change toward DONE MEANS, then run the build or check and let its errors show what to fix next. " +
-      "If something really blocks every change, stop and report the blocker and what you found.]"
-    if (s.toolsTotal === NO_CHANGE_BLOCK) return `\n\n[Memory System: ${s.toolsTotal} tool calls and still no file changed. From now on reading tools ` +
+    const idle = idleCalls(s)
+    if (idle === NO_CHANGE_FIRST) return `\n\n[Memory System: ${idle} look-ups and no file changed yet. You probably know enough to begin: ` +
+      "make the first, smallest change toward DONE MEANS, then run the build or check and let its errors show what to fix next. An error is the next step, not a reason to stop.]"
+    if (idle === NO_CHANGE_BLOCK) return `\n\n[Memory System: ${idle} look-ups and still no file changed. From now on reading tools ` +
       "(read, grep, glob, list, and shell commands that only look at files) are refused until you write or edit a file. " +
-      "Write the first file of the change now, or run the build, or give your final report saying what blocks you.]"
-    if (s.toolsTotal === NO_CHANGE_LAST) return `\n\n[Memory System: still no file changed after ${s.toolsTotal} tool calls. ` +
+      "Write the first file of the change now, or run the build and work on its first error.]"
+    if (idle === NO_CHANGE_LAST) return `\n\n[Memory System: still no file changed after ${idle} look-ups. ` +
       "Your next step must be an edit or write, or your final report saying exactly what blocks you.]"
     return ""
   }
@@ -1126,11 +1154,13 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     "tool.execute.before": async (input, output) => {
       const st = input && input.sessionID && sessions.has(input.sessionID) ? S(input.sessionID) : null
       if (st && readingBlocked(st, input.sessionID, input.tool, output && output.args)) {
-        log(`refused a builder's ${input.tool} call: ${st.toolsTotal} tool calls and no file changed yet`)
-        throw new Error(`Refused by the Memory System: ${st.toolsTotal} tool calls and no file changed yet, so looking around is paused. ` +
+        log(`refused a builder's ${input.tool} call: ${idleCalls(st)} look-ups and no file changed yet`)
+        throw new Error(`Refused by the Memory System: ${idleCalls(st)} look-ups and no file changed yet, so looking around is paused. ` +
           "Your next call must write or edit a file of the change (or run the build/program), or stop and give your final report saying exactly what blocks you.")
       }
       const a = output && output.args
+      const target = a && EDIT_TOOLS.has(input.tool) && (a.filePath || a.file_path || a.path)
+      if (typeof target === "string" && !fs.existsSync(path.isAbsolute(target) ? target : path.join(dir, target))) createdFiles.add(path.basename(target).toLowerCase())
       if (input.tool === "task" && a && typeof a.prompt === "string") {
         const claim = unprovenCant(a.prompt)
         if (claim && st) {
@@ -1146,8 +1176,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           log("a brief still says something can't be done without a try: told the helper to try it first")
         }
         if (a.subagent_type === "builder" && st && (st.tryRefused || 0) <= MAX_TRY_REFUSALS && nothingTried(a.prompt)) {
-          const order = "[Memory System: nobody has tried what is already in this folder. Do that first, on a copy: find or install the tools, build or run it, fix the first errors, " +
-            "and report the exact commands and errors, how much of it works, and what is still missing. Do not write a replacement in this step.]"
+          const order = TRY_ORDER + " Do not write a replacement in this step.]"
           if (TRY_FIRST_RE.test(a.prompt)) { a.prompt += "\n\n" + order; const t = loadTasks(project); t.tryAsked = true; saveTasks(project, t) }
           else {
             st.tryRefused = (st.tryRefused || 0) + 1
@@ -1156,7 +1185,17 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               "Reading it is not trying it, and \"too old\" is an opinion. Send a builder whose brief has a line starting with \"TRY FIRST:\" - build or run what is there, on a copy: find or install the tools, " +
               "fix the first errors, report the exact commands, the errors and how much works. Then plan with that result: keep the original, repair it, or choose another way if the user allows it. " +
               "If you told the user it can't be done, correct that: it was not tried.")
-            a.prompt += "\n\n" + order.replace("Do not write a replacement in this step.", "Go on with the rest of this brief only after that.")
+            a.prompt += "\n\n" + TRY_ORDER + " Go on with the rest of this brief only after that.]"
+          }
+        }
+        else if (a.subagent_type === "builder" && st) {
+          const n = shallowTry(a.prompt)
+          if (n) {
+            log(`asked once about a try that stopped at its first errors: ${n.command}`)
+            throw new Error("Refused by the Memory System (once): so far the original was only looked at. " +
+              `It was run ${n.bad + n.good} time(s) and nothing was repaired after the first errors. The last one: ${n.error || "(no message)"} from \`${n.command}\`. That shows it does not build or run as it is, not that it can't. ` +
+              "Best next step: a builder with \"TRY FIRST:\" and this error, to repair it on the copy and run it again until it is clear how much works. " +
+              "If you choose another way because the user allows it, send this brief again: it will go out. Then tell the user that you chose it, and how far the try really went.")
           }
         }
         if (a.subagent_type === "builder" && st) {
@@ -1170,6 +1209,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
             a.prompt += "\n\n[Memory System: this is a lot for one helper. Build it part by part, run each part before the next, and report honestly which parts are not finished.]"
           }
         }
+        if (a.subagent_type === "builder" && !TRY_FIRST_RE.test(a.prompt)) a.prompt += wishesNote()
         if (a.subagent_type === "checker" && !a.prompt.includes(CHECKER_NOTE)) { try { a.prompt += checkerNote(st) } catch (e) { log("checker note failed: " + e) } }
       }
       if (!a || typeof a.command !== "string") return
@@ -1214,7 +1254,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         s.toolsTotal = (s.toolsTotal || 0) + 1
         const ranSomething = input.tool === "bash" && recordCommand(s, input.args, output)
         s.lookups = ranSomething || EDIT_TOOLS.has(input.tool) ? 0 : (s.lookups || 0) + 1
-        if (EDIT_TOOLS.has(input.tool)) s.lastEditAt = s.toolsTotal
+        if (EDIT_TOOLS.has(input.tool)) { s.lastEditAt = s.toolsTotal; s.repaired = true }
         if (input.tool === "tasks") s.tasksTouched = true
         // A builder that only looks around runs out of steps with nothing to show (seen: 50 steps of reading,
         // then the same again after a re-send). Remind it, inside its own chat, to start changing things.
@@ -1405,15 +1445,37 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
   // ---- before the first builder of a big job: was anything that is already here ever built or run?
   function nothingTried(brief) {
     const t = loadTasks(project)
-    if (t.tried || (!t.tryAsked && t.items.some((i) => i.built || i.status === "done"))) return false    // a try that ran nothing is no try
+    if (t.tried || t.tries || (!t.tryAsked && t.items.some((i) => i.built || i.status === "done"))) return false    // a try that ran nothing is no try
+    return needsTry(t, brief)
+  }
+  function needsTry(t, brief) {
     const job = t.items.length >= CHECKED_JOB_SIZE, remake = REMAKE_RE.test(String(brief || ""))
     if (!job && !remake) return false
     const { files, code } = projectSize(project.dir)
     return code && (files > BIG_FILES || (job && remake))
   }
 
+  // The original was run, failed, and nobody repaired anything: asked about once per list, then the choice is free.
+  function shallowTry(brief) {
+    const t = loadTasks(project), n = t.tries
+    if (t.tried || !n || !n.bad || t.shallowAsked || TRY_FIRST_RE.test(String(brief || ""))) return null
+    if (!t.tryAsked && t.items.some((i) => i.built || i.status === "done")) return null
+    if (!needsTry(t, brief)) return null
+    t.shallowAsked = true
+    saveTasks(project, t)
+    return n
+  }
+
   // ---- whose program is it: a chat's command is over
   function endWindow(input) { for (const w of cmdWindows) if (!w.to && w.chat === input.sessionID) w.to = Date.now() }
+
+  // ---- the user's words that no task holds go to the builder directly (seen: 12 of them listed, none became a task)
+  function wishesNote() {
+    const t = loadTasks(project)
+    if (!t.items.some((i) => i.status !== "done")) return ""
+    const loose = looseWishes(t)
+    return loose.length ? "\n\n[Memory System - the user also wrote this, and no task covers it. Keep to it where it touches your part:\n" + clip(loose.map((l) => "- " + oneLine(l, 240)).join("\n"), 2400, project.tasksView) + "]" : ""
+  }
 
   // ---- a big job goes to the builders in parts
   function batchTooBig(brief) {
@@ -1425,7 +1487,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       for (let n = from; n <= to && n < from + 100; n++) named.add(n)
     }
     // Fixing what is already built is not a new batch: only tasks no builder has worked on count.
-    const batch = open.filter((i) => !i.built && (i.status === "doing" || named.has(i.id)))
+    // A brief that names no task is measured by what it asks for. (Seen: a whole program in one brief, without a single number.)
+    const asks = named.size ? null : wishWords(brief)
+    const covers = (i) => { const w = [...wishWords(i.text)]; return !!asks && w.length >= 2 && w.filter((x) => asks.has(x)).length >= w.length / 2 }
+    const batch = open.filter((i) => !i.built && (i.status === "doing" || named.has(i.id) || covers(i)))
     if (batch.length <= MAX_BATCH) return ""
     const { files, code } = projectSize(project.dir)
     if (code && files <= BIG_FILES) return ""
@@ -1470,6 +1535,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     const text = String(report || "")
     if (agent === "builder") {
       if (!doing.length) return ""
+      if (TRY_FIRST_RE.test(String(brief || "")) && !(edits && edits.size)) return ""        // it tried the original, it built no task
       for (const item of doing) { item.built = (item.built || 0) + 1; item.checked = false }
       saveTasks(project, t)
       return ""
