@@ -134,6 +134,19 @@ repeated "documented as by-design" and passed, and the coordinator marked it don
 - Testing against the real Kilo: `npm pack @kilocode/cli-linux-x64@<version>` runs in any Linux container with a small fake
   OpenAI server. Do this after a Kilo update: hook inputs can differ from what a hand-written test assumes.
 
+## Review of the live run (2026-12-23, read from the running chats)
+Compared with before the audit: input re-read uncached 56 % -> 19 %, helper summaries 15 in 32 -> 1 in 10. New general faults:
+- **A stopped helper left nothing.** Reports were saved only when the helper's call completed. Two were stopped in a row
+  (36 and 59 minutes of work); the third was briefed with a theory the second had disproved. Now the plugin keeps
+  `reports/<time>-<agent>-unfinished.md` up to date while a helper works (its own short texts, files, commands) and removes it
+  when the real report arrives. The stopped call, the main chat's memory block and new helpers' background all point to it.
+- **Cuts that no longer help.** Late in a long chat only things that can't be cut are left, so the cuts moved on nearly
+  every request (21 of 31), about a minute of re-reading each. After 4 moves within 8 steps they stop; the chat reaches
+  Kilo's own compaction point and is summarised once. `HARD_LIMIT` keeps requests inside the window regardless.
+- **Kilo stops a command after 2 minutes.** Builds, installs and tests without a limit now get 30 minutes, a command
+  that was stopped gets 3x as long the next time, and the output says it was the limit and not a failure.
+- **The 18-call rule hurt bug hunts.** It no longer refuses anything when the brief asks to find a cause.
+
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,
 so it runs on Windows too). Covers tasks, memory tool, helpers, reports, journal, nudges (including the
