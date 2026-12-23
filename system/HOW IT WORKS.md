@@ -192,3 +192,14 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
   model server's prompt cache stays valid; it resets after a compaction.
 - A single tool output over 16,000 characters keeps its start AND end (test summaries are at the end).
 - Builder/checker: short command output (`| Select-Object -Last 20`), read only the lines needed.
+
+## After the first big run with another model (2026-12-23, Muse Glimmer 1.5: 34 min, 4 builders + 3 checkers)
+- "It can't be built" was never tried: a report said "unlikely", the next brief said "cannot". Plugin: a brief that gives up on
+  something in favour of a replacement is refused unless it has a ``TRIED: `command` `` line that a helper really ran (at most
+  2 refusals per chat, then the helper is told to try first). Words from the user's request and "if it can't ..." are left alone.
+- Checkers got a shortened request, once with "FAIL only if ...". Plugin: every checker brief now ends with the user's request
+  word for word, plus what they said later (`later` in tasks.json).
+- One PASS ticked off every task in progress. Plugin: with several tasks in progress each needs its own `T3: OK` line; an OK
+  counts even when another task fails. Missing lines are asked for once, then the overall verdict counts with a warning.
+- Checkers ran only the builder's own test modes, so a menu that closed the program on a click passed. Checker reports now need
+  a `LIKE THE USER:` line. The plugin sees that the line is there, not whether it is true.

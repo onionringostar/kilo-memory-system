@@ -67,6 +67,13 @@ const NO_EDIT_RE = /NO EDIT TOOL|no (edit|write|edit\/write) tools? (existed|ava
 // it done). Excuses turn a checker PASS into "not checked"; the rest are warnings.
 const EXCUSE_RE = /\bby[ -]design\b|\bdocumented as\b|\b(?:is|are|was) intended\b|\bintentional(?:ly)?\b|\bacceptable (?:overlap|gap|limitation|approximation)/i
 const WARN_RE = /\bby[ -]design\b|\bdocumented as\b|\bintentional(?:ly)?\b|\bnot (?:yet )?(?:checked|verified|tested|run)\b|\bskipped\b|\bexcluded\b|\bapproximat(?:e|ed|ion)\b|\bfake\b|\bplaceholder\b|\bstub(?:bed)?\b|\bworkaround\b|\bsimplified\b|\bno longer (?:touch|reach|mesh|connect)\w*|\bmaximum steps\b|\bran out of steps\b|\bassum(?:e|ed|ption)\b|\buncertain\b|\bcould not\b|\bdid not (?:check|run|test|verify)\b/gi
+// "It can't be built/ported/installed" used as the reason to do something else instead. Seen: a helper wrote "unlikely to
+// build", the coordinator briefed "cannot build, make a new one", nobody ever tried, and the user was told it as a fact.
+const CANT_RE = /\b(?:can(?:no|')?t|can not|won'?t|will not|wouldn'?t|would not|couldn'?t|could not|unable to|impossible to|not possible to|no way to|not feasible to|infeasible to)\b[^.\n;]{0,40}\b(?:build|built|compil\w*|port(?:ed)?|convert\w*|install\w*|extract\w*|reus\w*|support\w*|be (?:done|used|made|fixed|run))\b|\b(?:is|are|was) (?:impossible|not possible|infeasible|unbuildable)\b/i
+const INSTEAD_RE = /\b(?:instead|remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replac\w*|fall ?back|alternative\w*|substitut\w*|skip\w*|drop(?:ped|ping)?|leave out|stub\w*|mock\w*|simplif\w*)\b/i
+const UNSURE_RE = /\b(?:if|when|unless|whether|in case|should)\b[^.\n;]{0,60}$/i          // "if it can't be built, ..." is a plan, not a claim
+const MAX_CANT_REFUSALS = 2     // per chat; after that the brief goes out with an order to try first (never a dead end)
+const CHECKER_NOTE = "[Memory System - for the checker]"
 const TASK_RESULT_MAX = 4000   // characters of a helper's report the coordinator sees (the full report is saved)
 
 // ------------------------------------------------------------------ small helpers
@@ -761,7 +768,7 @@ const server = async (ctx) => {
     const name = `${stamp().replace(/[: ]/g, "-")}-${(agent || "helper").replace(/[^a-z0-9-]/gi, "")}.md`
     let file = `${project.reports}/${name}`
     for (let n = 2; fs.existsSync(file); n++) file = `${project.reports}/${name.replace(/\.md$/, `-${n}.md`)}`   // two in one minute
-    write(file, `# ${agent} report - ${stamp()}\n\n## Brief\n${(brief || "").trim()}\n\n## Report\n${(result || "").trim()}\n`)
+    write(file, `# ${agent} report - ${stamp()}\n\n## Brief\n${String(brief || "").split(CHECKER_NOTE)[0].trim()}\n\n## Report\n${(result || "").trim()}\n`)
     // keep the folder tidy: only the newest 60 reports stay
     try {
       const all = fs.readdirSync(project.reports).filter((f) => f.endsWith(".md")).sort()
@@ -925,6 +932,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       s.todos = []; s.lastText = ""; s.thoughtTooLong = false; s.tasksTouched = false; s.waitingBg = 0
       if (text) {
         s.request = text
+        if (!isHelperSession(s)) keepLaterWords(text)
         const saysNoChanges = /\b(report only|only report|just report|just (look|check|review)|do not (change|fix|edit|touch|modify)|don'?t (change|fix|edit|touch|modify)|without (changing|fixing|editing)|no changes|read[- ]only)\b/i.test(text)
         s.reportOnly = saysNoChanges || (/^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text) &&
           !/\b(fix|change|add|build|make|implement|update|remove|create|install|set ?up)\b/i.test(text))
@@ -973,6 +981,22 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           "Your next call must write or edit a file of the change (or run the build/program), or stop and give your final report saying exactly what blocks you.")
       }
       const a = output && output.args
+      if (input.tool === "task" && a && typeof a.prompt === "string") {
+        const claim = unprovenCant(a.prompt)
+        if (claim && st) {
+          st.cantRefused = (st.cantRefused || 0) + 1
+          if (st.cantRefused <= MAX_CANT_REFUSALS) {
+            log(`refused a brief: "can't be done" without a recorded try: ${oneLine(claim, 200)}`)
+            throw new Error(`Refused by the Memory System: this brief gives up on something nobody has tried: "${oneLine(claim, 200)}" ` +
+              "An opinion (\"unlikely\", \"too old\") is not proof. Send a helper to really try it first: find or install the tools, run it on a copy, fix the first errors, and report the exact commands and errors. " +
+              "If it was tried, add a line to the brief: TRIED: `<the exact command that was run>` -> <the exact error>. " +
+              "If you simply chose another way that the user allows, say that (\"we chose X because ...\") and do not say the first way can't be done.")
+          }
+          a.prompt += `\n\n[Memory System: "${oneLine(claim, 200)}" was never tried. Try it for real first, and report the exact command and error, or that it worked.]`
+          log("a brief still says something can't be done without a try: told the helper to try it first")
+        }
+        if (a.subagent_type === "checker" && !a.prompt.includes(CHECKER_NOTE)) { try { a.prompt += checkerNote(st) } catch (e) { log("checker note failed: " + e) } }
+      }
       if (!a || typeof a.command !== "string") return
       if (input.tool === "bash") giveTime(a)
       const why = browserMisuse(a.command, dir)
@@ -1031,7 +1055,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           if (kid && !empty) dropProgress(kid)
           else if (kid) helperStopped(kid)
           const file = saveReport(agent, input.args.prompt || input.args.description || "", out + recorded)
-          noteHelperOnTask(agent, out, kid ? sessionEdits.get(kid) : undefined)
+          const unproven = noteHelperOnTask(agent, out, kid ? sessionEdits.get(kid) : undefined, input.args.prompt)
           if (agent === "builder" && NO_EDIT_RE.test(out) && output && typeof output.output === "string") {
             log("SETUP FAULT: a builder reported it had no edit/write tool")
             output.output += "\n\n[Memory System: this builder had NO edit tool - that is a setup fault, not a code problem. " +
@@ -1045,6 +1069,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           }
           if (recorded && output && typeof output.output === "string") output.output += recorded
           const warn = (agent === "builder" || agent === "checker") ? reportWarnings(agent, out) : ""
+          if (unproven && output && typeof output.output === "string") { output.output += unproven; log("a checker report left something unproven: told the coordinator") }
           if (warn && output && typeof output.output === "string") { output.output += warn; log(`warning words in a ${agent} report`) }
         }
       }
@@ -1173,24 +1198,97 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         : "Each one is either a real gap (send the builder back, or add a task) or harmless (say why in one line). Never accept \"by design\" for something the user's words rule out.]")
   }
 
+  // ---- "it can't be done" needs a recorded try
+  function unprovenCant(brief) {
+    const flat = (x) => String(x || "").replace(/\s+/g, " ").replace(/\\/g, "/").trim().toLowerCase()
+    const asked = flat(loadTasks(project).request)
+    const lines = String(brief || "").split(/\n|(?<=[.;!?])\s+/)
+    const claim = lines.find((l) => {
+      const m = l.match(CANT_RE)
+      return m && INSTEAD_RE.test(l) && !UNSURE_RE.test(l.slice(0, m.index)) && !asked.includes(flat(l))
+    })
+    if (!claim) return ""
+    // A TRIED line counts when a helper really ran that command (this session's record, or a saved report after a restart).
+    const tried = [...String(brief).matchAll(/\bTRIED:\s*`([^`\n]{4,})`/gi)].map((m) => flat(m[1]).slice(0, 60))
+    if (!tried.length) return claim
+    const ran = [...sessions.values()].flatMap((x) => (x.ran || []).map((r) => flat(r.command)))
+    const saved = () => { try { return fs.readdirSync(project.reports).slice(-20).map((f) => flat(read(`${project.reports}/${f}`))).join("\n") } catch { return "" } }
+    return tried.some((c) => ran.some((r) => r.includes(c)) || saved().includes(c)) ? "" : claim
+  }
+
+  // ---- the checker works from the user's own words, not from the coordinator's shortened version
+  function keepLaterWords(text) {                        // "skip the long test", said after the request, counts too
+    const t = loadTasks(project)
+    if (!t.request || t.request === text || !t.items.some((i) => i.status !== "done")) return
+    t.later = (t.later || []).concat({ at: stamp(), text: clipMiddle(text, 600) }).slice(-6)
+    saveTasks(project, t)
+  }
+  function checkerNote(st) {
+    const t = loadTasks(project)
+    const open = t.items.some((i) => i.status !== "done")
+    const words = (open && t.request) || (st && st.request) || ""
+    const later = open && t.request ? t.later || [] : []
+    const doing = t.items.filter((i) => i.status === "doing")
+    return `\n\n${CHECKER_NOTE}\n` +
+      (words ? "The user's own request, word for word. It outranks everything above: where the brief is shorter or softer, these words decide. " +
+        "Check the part this brief is about, and report anything the result breaks or leaves out.\n<user-request>\n" + clip(words, LIMIT.request, project.tasksView) + "\n</user-request>\n" : "") +
+      (later.length ? "What the user said later (newest last, the newest wins):\n" + later.map((x) => `- ${x.at}: ${x.text}`).join("\n") + "\n" : "") +
+      "\nYour report must also contain these lines:\n" +
+      (doing.length > 1 ? "One line for EACH task, starting with its number, then OK, FAIL or NOT CHECKED, then your own proof. For example \"T9: OK - <proof>\". The tasks:\n" +
+        doing.map((i) => `- T${i.id} ${oneLine(i.text, 160)}`).join("\n") + "\n" : "") +
+      "LIKE THE USER: <how you used the finished result the way the user will - started it the normal way, then clicked, typed or ran what they would - and what happened>\n" +
+      "A test mode, script or screenshot option the builder wrote does not count for that line. If you really can't, write: LIKE THE USER: not possible - <why>\n"
+  }
+
   // ---- which helper last touched the task that is in progress (for the "checked before done" rule)
-  function noteHelperOnTask(agent, report, edits) {
-    if (agent !== "builder" && agent !== "checker") return
+  // Returns a note for the coordinator when a checker's report leaves something unproven.
+  function noteHelperOnTask(agent, report, edits, brief) {
+    if (agent !== "builder" && agent !== "checker") return ""
     // A builder that only wrote notes or reports (.md/.txt) leaves the code as the checker saw it.
     if (agent === "builder" && edits && edits.size && [...edits].every((f) => DOC_FILE_RE.test(f))) {
       log(`a builder changed only notes/reports (${[...edits].map((f) => path.basename(f)).join(", ")}): earlier checker PASS kept`)
-      return
+      return ""
     }
     const t = loadTasks(project)
     const doing = t.items.filter((i) => i.status === "doing")
-    if (!doing.length) return
-    let verdict = (String(report || "").match(/\b(PASS|FAIL)\b/) || [])[1] || ""
-    if (agent === "checker" && verdict === "PASS" && EXCUSE_RE.test(String(report || ""))) verdict = "EXCUSED"
-    for (const item of doing) {
-      if (agent === "builder") { item.built = (item.built || 0) + 1; item.checked = false }
-      else item.checked = verdict === "PASS"
+    const text = String(report || "")
+    if (agent === "builder") {
+      if (!doing.length) return ""
+      for (const item of doing) { item.built = (item.built || 0) + 1; item.checked = false }
+      saveTasks(project, t)
+      return ""
     }
-    saveTasks(project, t)
+    let verdict = (text.match(/\b(PASS|FAIL)\b/) || [])[1] || ""
+    if (verdict === "PASS" && EXCUSE_RE.test(text)) verdict = "EXCUSED"
+    if (!String(brief || "").includes(CHECKER_NOTE)) {   // it was not asked for the extra lines
+      for (const item of doing) item.checked = verdict === "PASS"
+      if (doing.length) saveTasks(project, t)
+      return ""
+    }
+    // One PASS used to tick off every task in progress. Now each task needs its own line. Missing lines are asked for
+    // once; a model that still leaves them out is not blocked for ever: then the overall verdict counts, with a warning.
+    const said = (id) => {
+      const m = text.match(new RegExp(`^[\\s>*|#-]*T${id}\\b[\\s*|]*[:|\\-\\u2013\\u2014]*[\\s*|]*(OK|PASS(?:ED)?|FAIL(?:ED)?|NOT[ -]CHECKED|MISSING|WRONG|PARTIAL\\w*|NOT[ -]DONE)\\b(?!\\s*(?:[|/,]|or\\b)\\s*(?:FAIL|NOT))`, "im"))
+      return m ? (/^(ok|pass)/i.test(m[1]) ? "ok" : "no") : ""
+    }
+    const user = ((text.match(/LIKE THE USER\W{0,6}([^\n]*)/i) || [])[1] || "").trim()
+    const used = user.length >= 15 && !user.startsWith("<")
+    const unnamed = [], again = !!t.askedAgain
+    for (const item of doing) {
+      const line = said(item.id)
+      if (!line && doing.length > 1) unnamed.push("T" + item.id)
+      item.checked = verdict !== "EXCUSED" && (line ? line === "ok" : verdict === "PASS" && (doing.length === 1 || again)) && (used || again)
+    }
+    const claimsOk = verdict === "PASS" || doing.some((i) => said(i.id) === "ok")
+    const gaps = claimsOk && verdict !== "EXCUSED" && (unnamed.length > 0 || !used)
+    t.askedAgain = gaps && !again
+    if (doing.length) saveTasks(project, t)
+    const notes = []
+    if (unnamed.length && claimsOk) notes.push(`It gives no result of its own for ${unnamed.join(", ")}.`)
+    if (!used && claimsOk) notes.push("It does not say how the checker used the result the way the user will (the LIKE THE USER line).")
+    if (gaps) notes.push(again || !doing.length ? "Tell the user plainly that this part was not checked." : "So it does not count yet: send the checker once more for exactly that.")
+    else if (/^\W*not possible/i.test(user) && claimsOk) notes.push(`Nobody has used the result the way the user will ("${oneLine(user, 160)}"). Say so in your final report.`)
+    return notes.length ? "\n\n[Memory System - " + notes.join(" ") + "]" : ""
   }
 
   // ---- tool definitions
@@ -1231,7 +1329,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
             }
             const open = t.items.filter((i) => i.status !== "done")
             if (open.length && args.request) msg += `Note: ${open.length} earlier task(s) were still open and are kept.\n`
-            if (args.request) { t.request = args.request.trim(); t.requestGiven = given !== args.request ? given : ""; t.requestAt = stamp() }
+            if (args.request) { t.request = args.request.trim(); t.requestGiven = given !== args.request ? given : ""; t.requestAt = stamp(); t.later = [] }
           }
           if (args.action === "start" || args.action === "add") {
             const added = [], skipped = []
@@ -1277,7 +1375,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
             const done = t.items.filter((i) => i.status === "done")
             if (done.length) append(p.folder + "/tasks-done.md", done.map((i) => `- [x] ${i.at} T${i.id} ${i.text} -- ${i.note}`).join("\n") + "\n")
             t.items = t.items.filter((i) => i.status !== "done")
-            if (!t.items.length) { t.request = ""; t.requestAt = "" }
+            if (!t.items.length) { t.request = ""; t.requestAt = ""; t.later = [] }
             msg = `Archived ${done.length} finished task(s).`
           }
           if (args.action !== "show") autoProjectMemory(p, t)

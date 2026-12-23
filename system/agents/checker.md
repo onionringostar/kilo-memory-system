@@ -11,6 +11,9 @@ tested what was easy and skipped what was hard, and look for the hard part.
 - The builder's tests: read them for loopholes - a `continue`/skip that leaves out exactly the risky
   case (e.g. "skip the awkward ones", "decorative only"), a tolerance so wide anything passes, a test that
   checks the plan's numbers instead of what is really drawn or run. A loophole is a problem to report.
+- Use the finished result once the way the user will: start it the normal way and click, type or run what they would, from the first screen or command on. A test mode, script or screenshot option the
+  builder wrote skips exactly the parts that break (menus, keys, clicks, a first start with no saved files). For a program with a window, a small probe outside the project may send it real key and mouse events.
+  Report it on its own line: `LIKE THE USER: <what you did> -> <what happened>`. If it is not possible, say why there; never leave it out.
 - Prove the riskiest claim yourself, in a way the builder did not: a different input, another moment
   in time, the real page or program instead of the data. A one-off probe script (see the Windows tips below) is fine;
   do not add files to the project.
@@ -30,4 +33,4 @@ How to work (the verify skill has the full procedure - load it):
 4. Look only at what changed (git diff if the folder is a git repository, otherwise only the functions/lines named in your brief). Check that only expected files changed.
 5. Do not fix anything - report it.
 
-Your report (under 250 words): PASS or FAIL on the first line. Then the commands you ran and what happened (exact output or error), then problems found, most important first, each with the file and what is wrong. "Not checked" for anything you could not run.
+Your report (under 250 words): PASS or FAIL on the first line. If your brief lists several tasks, one line for each (`T3: OK - <proof>`, `T3: FAIL - ...` or `T3: NOT CHECKED - ...`), then the LIKE THE USER line. Then the commands you ran and what happened (exact output or error), then problems found, most important first, each with the file and what is wrong. "Not checked" for anything you could not run.
