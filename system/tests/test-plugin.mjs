@@ -4,6 +4,7 @@
 // Nothing on your PC is touched and nothing is uploaded.
 import fs from "node:fs"
 import os from "node:os"
+import { execFileSync } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -214,6 +215,11 @@ if (browser) {
   fs.writeFileSync(PROJ + "/page.html", "<!doctype html><script>window.ready = true; console.error('oops'); setTimeout(() => missingFn(), 50)</script>")
   const pc = await h.tool.page_check.execute({ target: "page.html", wait: 1, checks: ["window.ready"] }, { sessionID: "s1" })
   ok(/uncaught errors: 1/.test(pc) && /missingFn/.test(pc) && /oops/.test(pc) && /window.ready => true/.test(pc) && /browser: closed/.test(pc), "page_check reports page errors and its checks, and closes the browser")
+  const slow = await h.tool.page_check.execute({ target: "page.html", wait: 1, checks: ["'z'.repeat(1500)", "'y'.repeat(9000)"] }, { sessionID: "s1" })
+  ok(slow.includes("z".repeat(1500)) && /cut: 9000 characters in all/.test(slow), "page_check gives long answers in full and says when one was cut")
+  let part = ""
+  try { part = execFileSync(process.execPath, [HOME + "/system/tools/page-check.mjs", path.join(PROJ, "page.html"), "--wait", "0", "--timeout", "8", "--eval", "1+1", "--eval", "new Promise(() => {})", "--shot", path.join(PROJ, "limit.png")], { encoding: "utf8" }) } catch (e) { part = String(e.stdout || "") }
+  ok(/=> 2/.test(part) && /NOT FINISHED at the time limit \(check 2 of 2/.test(part) && fs.existsSync(path.join(PROJ, "limit.png")), "at the time limit page_check keeps the answers so far, names the check that hung and still takes the picture")
 } else console.log("  SKIP  page_check run (no Edge/Chrome on this computer)")
 
 console.log("Journal and nudges")
@@ -321,7 +327,6 @@ await wait(4000)
 const repos = fs.existsSync(BARE + "/tester") ? fs.readdirSync(BARE + "/tester") : []
 ok(repos.includes("kilo-memory-backup.git"), "the memory folder gets one private repo")
 ok(!repos.includes("my-app.git") && !fs.existsSync(PROJ + "/.git"), "project folders are never turned into repos or uploaded")
-const { execFileSync } = await import("node:child_process")
 const ls = (r) => { try { return execFileSync("git", ["--git-dir", `${BARE}/tester/${r}`, "ls-tree", "-r", "--name-only", "HEAD"]).toString() } catch { return "" } }
 ok(/about-me\.md/.test(ls("kilo-memory-backup.git")), "the memory backup contains about-me.md")
 fs.writeFileSync(`${P}/memory.md`, read(`${P}/memory.md`) + "\n- token: ghp_abcdefghijklmnopqrstuvwxyz123456\n")
@@ -569,13 +574,14 @@ console.log("Big jobs in parts, and no wish lost")
   for (let i = 0; i < 210; i++) fs.writeFileSync(`${big}/f${i}.c`, "x")
   const REQ = "Make my old puzzle program run on this computer again. Use the drawings and animations in the Art folder for the pieces. Never change anything inside the Art folder. " +
     "It was written long ago by a friend of mine.\nGoals:\n1: the menu opens\n2: a puzzle starts\n3: pieces snap together\n4: the score is saved\n5: sound plays"
+  const LONG = REQ + "\nIts story: " + "It came on a disk in a blue box, a gift from an uncle. ".repeat(20)
   const goals = ["the menu opens", "a puzzle starts", "pieces snap together", "the score is saved", "sound plays"]
-  const job = async (dir, id) => {
+  const job = async (dir, id, REQ = LONG, items = goals) => {
     sessions[id] = {}
     const x = await plugin.server({ ...ctx, directory: dir })
     await x["chat.message"]({ sessionID: id, agent: "coordinator" }, { parts: [{ type: "text", text: REQ }] })
     const tasks = (a) => x.tool.tasks.execute(a, { sessionID: id })
-    const first = await tasks({ action: "start", request: REQ, items: goals })
+    const first = await tasks({ action: "start", request: REQ, items })
     const full = async (prompt) => { const o = { args: { subagent_type: "builder", prompt } }; try { await x["tool.execute.before"]({ sessionID: id, tool: "task" }, o); return o.args.prompt } catch (e) { return "REFUSED " + e.message } }
     const send = async (prompt) => (await full(prompt)).split("\n\n[Memory System - the user also wrote this")[0]
     const back = (subagent_type, output) => x["tool.execute.after"]({ sessionID: id, tool: "task", args: { subagent_type, prompt: "p" } }, { output })
@@ -588,11 +594,11 @@ console.log("Big jobs in parts, and no wish lost")
   const list = () => JSON.parse(read(`${HOME}/memory/projects/big-app/tasks.json`))
   const ran = async (command, output, exit) => { const o = { output, metadata: { exit } }; await b.x["tool.execute.after"]({ sessionID: "ses_b", tool: "bash", args: { command } }, o) }
   await b.x["chat.message"]({ sessionID: "ses_b", agent: "researcher" }, { parts: [{ type: "text", text: "look" }] })
-  ok(/^REFUSED.*TRY FIRST:/.test(await b.send("TASK T1: a new program. The old code is too old - remake, don't port it.")), "a big job on existing code: the first builder is refused when nobody has built or run that code")
+  ok(/^REFUSED.*TRY FIRST:/.test(await b.send("TASK T1: a new program. The old code is too old - remake, don't port it.")), "a brief that replaces a big project is refused when nobody has built or run that project")
   ok(/Do not write a replacement in this step/.test(await b.send("TRY FIRST: build the old code on a copy")), "...a brief that tries it first goes out, with the order spelled out")
   await b.back("builder", "I read the project files. Too old.")
   for (const [c, out] of [["python --version", "3.12"], ["Get-Content build.bat", "x"], ["Copy-Item build.bat F:/copy/build.bat", ""], ["pip install scons", "ok"], [`cmd /c "call vcvarsall.bat x86 >nul"`, ""], ["msbuild old.sln", "'msbuild' is not recognized as an internal or external command"]]) await ran(c, out, 0)
-  ok(!list().tried && /^REFUSED/.test(await b.send("TASK T1: write the new menu")), "...a version, a copy, an install or a missing tool is no try, and neither is a report without one")
+  ok(!list().tried && /^REFUSED/.test(await b.send("TASK T1: a new program with a new menu")), "...a version, a copy, an install or a missing tool is no try, and neither is a report without one")
   await ran("Copy-Item old F:/copy -Recurse; & \"C:\\Program Files\\VS\\MSBuild.exe\" F:/copy/old.sln /m", "error C1083: cannot open include file", 1)
   const give = "TASK T1: remake the menu, we chose that"
   let q = await b.send(give)
@@ -637,6 +643,45 @@ console.log("Big jobs in parts, and no wish lost")
   ok(/T5 is now done/.test(r), "...and the second time it is accepted")
   r = await s.tasks({ action: "add", items: ["use the drawings and animations in the Art folder for the pieces"] })
   ok(!/drawings and animations/.test(r.split("# Task list")[0]), "a wish that became a task is no longer listed")
+
+  console.log("The same rules on ordinary work: an app, a website, a script, small fixes")
+  const doingAll = async (j, n) => { for (let id = 1; id <= n; id++) await j.tasks({ action: "update", id, status: "doing" }) }
+  const site = mk("web-site"); fs.writeFileSync(site + "/index.html", "<h1>x</h1>"); fs.writeFileSync(site + "/style.css", "h1{}")
+  let k = await job(site, "site1", "Improve my bakery website: add an opening hours page, put a contact form on the home page, make it work on phones and replace the old logo with images/logo.svg.",
+    ["an opening hours page", "a contact form on the home page", "it works on phones", "replace the old logo with images/logo.svg"])
+  await doingAll(k, 4)
+  let sent = "TASK T1-T4: add the page and the form, replace the old logo with the new one. Rewrite the intro text. Old browsers can't support grid, use a flex layout there."
+  ok(await k.send(sent) === sent, "a website: page, form and logo go to one builder, unchanged")
+  k = await job(mk("one-script"), "script1", "Write a script that reads sales.csv, adds up the amounts per month, writes report.csv and shows a clear message when the file is missing.",
+    ["read sales.csv", "add up the amounts per month", "write report.csv", "a clear message when the file is missing"])
+  await doingAll(k, 4)
+  sent = "TASK T1-T4: write report.py from scratch."
+  q = await k.send(sent)
+  ok(q.startsWith(sent) && /one after the other/.test(q), "a small new script with four wishes is not cut up, only asked to go one by one")
+  k = await job(mk("new-planner"), "planner1", "Make a planner app for my family. " + goals.join(". "), ["add people", "add events", "a week view", "reminders", "search", "print a week", "sharing"])
+  await doingAll(k, 7)
+  ok(/^REFUSED.*7 tasks at once/.test(await k.send("Build the app: T1-T7")) && await k.send("TASK T1") !== "" , "a whole new app is still built in parts")
+  const shop = mk("big-shop"); for (let i = 0; i < 210; i++) fs.writeFileSync(`${shop}/f${i}.ts`, "x")
+  const WANT = "Add to our shop: a wish list, a gift card at the checkout, a filter by colour, and an e-mail when something is back in stock."
+  const wants = ["a wish list", "a gift card at the checkout", "a filter by colour", "an e-mail when something is back in stock"]
+  k = await job(shop, "shop1", WANT, wants)
+  q = await k.send("TASK T1: a wish list page with a new button. Guests can't use it; show the login page instead.")
+  ok(q.startsWith("TASK T1") && /built, run or opened/.test(q), "new features in a big project are never refused, only asked to run it once before changing it")
+  k = await job(shop, "shop2", WANT, wants)
+  await k.x.tool.page_check.execute({ target: "" }, { sessionID: "shop2" })
+  ok(/^REFUSED.*replaces what is already/.test(await k.send("TASK T1: replace the existing shop with a new app.")), "...but throwing the whole project away without running it is")
+  k = await job(mk("old-tool"), "tool1", "Rewrite this program in Python, one file per part. It must read the same files, print the same report, and keep the same options as now.", ["read the same files", "print the same report", "keep the same options"])
+  fs.writeFileSync(path.join(tmp, "proj", "old-tool", "main.pl"), "x"); fs.writeFileSync(path.join(tmp, "proj", "old-tool", "main.rb"), "x")
+  ok(!/^REFUSED/.test(await k.send("TASK T1: rewrite the whole program in Python")), "a rewrite the user asked for in so many words is their choice")
+  // The checker's extra lines
+  await doingAll(k, 3)
+  const cn = { args: { subagent_type: "checker", prompt: "check" } }
+  await b.x["tool.execute.before"]({ sessionID: "big1", tool: "task" }, cn)
+  ok(/a script or command: run it on real input; a library or service/.test(cn.args.prompt) && /ALSO ASKED:[\s\S]*Art folder for the pieces/.test(cn.args.prompt), "the checker is told how to use any kind of result, and gets the wishes no task holds")
+  // More time only for what really is a build
+  const time = async (command) => { const o = { args: { command } }; await k.x["tool.execute.before"]({ sessionID: "tool1", tool: "bash" }, o); return o.args.timeout }
+  ok(await time("Get-ChildItem dist; Get-Content build.bat") === undefined && await time("node --check src/build.js; Get-Content notes.md") === undefined &&
+    await time("cmd /c build.bat > build.log 2>&1; Get-Content build.log") === 1800000 && await time("cd app; npm install") === 1800000, "listing or reading a build script gets no extra time, running it does")
 }
 
 console.log("Helpers only stop programs they started")

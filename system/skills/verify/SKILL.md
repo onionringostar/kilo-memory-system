@@ -13,14 +13,14 @@ Try to break it. The builder's own tests only show what the builder thought of:
 - Existing tests or check scripts are evidence, not the spec: "no test covers that" never turns a gap into a PASS.
 - The read tool's `N: ` line numbers are not in the file. Check exact text with `Get-Content -Raw`.
 
-- Use the result once like the user: normal start, then their clicks, keys or commands from the first screen on. The builder's own test modes skip those parts.
+- Use the result once like the user: a page or program: normal start, then their clicks and keys from the first screen on; a script: run it on real input; a library or service: call it from outside. The builder's own test modes skip those parts.
 
 1. Requirement: write down, in one line each, what the user asked for in this task (from the brief). That is the test.
 2. Prove each line with the CHEAPEST check that really proves it, in this order (stop as soon as it is proven):
    a. Syntax: `node --check file.js`, `python -m py_compile file.py` (for a script inside an .html file: copy it out to a .mjs file first).
    b. The real code path: run the CHECK WITH commands, the project's tests (`pytest`, `npm test`), or a tiny script that calls the function the user's action runs (for a button: what runs when it is clicked, including everything it calls).
-   c. A web page: ONE page_check run. Give it `until` (a JavaScript condition that is true when the page is ready) or a short `wait`, and `checks` - JavaScript that proves the requirement, e.g. `scene.children.length`, `document.querySelectorAll('.card').length`, `typeof updateCars`. It lists errors and always closes its browser. Never start Edge or Chrome any other way.
-   d. A page, game or 3D scene: add `screenshot: "check.png"` to that same page_check run, then read the image and look at it. Plainly broken = FAIL (blank or black, floating objects, parts passing through each other, a requested thing missing or tiny). Taste (pretty, realistic, lighting, "feels right") = "needs the user's eyes", not a FAIL.
+   c. A web page: ONE page_check run. Give it `until` (a JavaScript condition that is true when the page is ready) or a short `wait`, and `checks` - JavaScript that proves the requirement, e.g. `document.querySelectorAll('.card').length`, `document.title`, `typeof saveOrder`; an async function that clicks and types is fine. Return only the values you need. Checks that take long need a higher `limit`; "it keeps running for 20 minutes" is `wait: 1200`. It lists errors and always closes its browser. Never start Edge or Chrome any other way.
+   d. Anything with a look that opens in a browser: add `screenshot: "check.png"` to that same page_check run, then read the image and look at it. Plainly broken = FAIL (blank or black, text cut off, parts that overlap or hang loose, a requested thing missing, out of reach or tiny). Taste (pretty, realistic, lighting, "feels right") = "needs the user's eyes", not a FAIL.
    Copy the exact output or error text into your notes.
 3. Changes: if the folder is a git repository, run `git status` and `git diff`. Otherwise read the files named in the brief. Check:
    - only the expected files changed,

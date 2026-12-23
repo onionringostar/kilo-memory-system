@@ -69,18 +69,27 @@ const EXCUSE_RE = /\bby[ -]design\b|\bdocumented as\b|\b(?:is|are|was) intended\
 const WARN_RE = /\bby[ -]design\b|\bdocumented as\b|\bintentional(?:ly)?\b|\bnot (?:yet )?(?:checked|verified|tested|run)\b|\bskipped\b|\bexcluded\b|\bapproximat(?:e|ed|ion)\b|\bfake\b|\bplaceholder\b|\bstub(?:bed)?\b|\bworkaround\b|\bsimplified\b|\bno longer (?:touch|reach|mesh|connect)\w*|\bmaximum steps\b|\bran out of steps\b|\bassum(?:e|ed|ption)\b|\buncertain\b|\bcould not\b|\bdid not (?:check|run|test|verify)\b/gi
 // "It can't be built/ported/installed" used as the reason to do something else instead. Seen: a helper wrote "unlikely to
 // build", the coordinator briefed "cannot build, make a new one", nobody ever tried, and the user was told it as a fact.
-const CANT_RE = /\b(?:can(?:no|')?t|can not|won'?t|will not|wouldn'?t|would not|couldn'?t|could not|unable to|impossible to|not possible to|no way to|not feasible to|infeasible to)\b[^.\n;]{0,40}\b(?:build|built|compil\w*|port(?:ed)?|convert\w*|install\w*|extract\w*|reus\w*|support\w*|be (?:done|used|made|fixed|run))\b|\b(?:is|are|was) (?:impossible|not possible|infeasible|unbuildable)\b/i
-const INSTEAD_RE = /\b(?:instead|remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replac\w*|fall ?back|alternative\w*|substitut\w*|skip\w*|drop(?:ped|ping)?|leave out|stub\w*|mock\w*|simplif\w*)\b/i
+const CANT_RE = /\b(?:can(?:no|')?t|can not|won'?t|will not|wouldn'?t|would not|couldn'?t|could not|unable to|impossible to|not possible to|no way to|not feasible to|infeasible to)\b[^.\n;]{0,40}\b(?:build|built|compil\w*|port(?:ed)?|convert\w*|install\w*|extract\w*|reus\w*|be (?:done|made|fixed|(?:used|run)(?! (?:while|when|by|until|before|after|without|offline|twice|as (?!is|it|they)))))\b|\b(?:is|are|was) (?:impossible|not possible|infeasible|unbuildable)\b/i
+// (Only words that give up on the thing itself: "won't install on Windows 10, replace the hard-coded path" is an ordinary bug.)
+const INSTEAD_RE = /\b(?:instead|remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replacement\w*|alternative\w*|substitut\w*|stub\w*|mock\w*|(?:replac(?:e|ing)|skip(?:ping)?|drop(?:ping)?|leave|leaving) (?:it|this|that|them)\b|(?:write|build|make|create|use) (?:a|an|our own|your own) (?:\w+ ){0,2}(?:new|other|own|simple\w*|different))\b/i
 const UNSURE_RE = /\b(?:if|when|unless|whether|in case|should)\b[^.\n;]{0,60}$/i          // "if it can't be built, ..." is a plan, not a claim
 const MAX_CANT_REFUSALS = 2     // per chat; after that the brief goes out with an order to try first (never a dead end)
 // The rule above only knows some words. Seen a day later: "the engine is too old - remake, don't port it", and again nobody had
-// tried. So before the first builder of a big job starts, a helper must really have built or run what is already
-// in the folder - whatever the brief says. The recorded commands decide, not the wording. (Looking up a version, installing
-// a tool or only checking the syntax is no try.)
+// tried. So before what is already in the folder gets REPLACED, a helper must really have built or run it. The recorded
+// commands decide whether that happened. (Looking up a version, installing a tool or only checking the syntax is no try.)
+// Work that keeps what is there (a feature, a fix, a new page) is never refused: see RUN_ONCE.
 const REAL_TRY_RE = /(?:^|[\s;&|"'\\/(])(?:(?:ms|x)build|devenv|cl|clang(?:\+\+|-cl)?|gcc|g\+\+|csc|vbc|javac|rustc|tsc|cmake|ninja|n?make|gradlew?|mvnw?|ant|scons|meson)(?:\.(?:exe|com|bat|cmd))?["']?(?:\s|$)|\b(?:cargo|go|dotnet|swift|zig|flutter) (?:build|run|test|publish)\b|\b(?:npm|pnpm|yarn|bun) (?:start|test|run|dev|build)\b|\bpytest\b|\bpython[\d.]*(?:\.exe)?["']? -m (?!pip\b|py_compile\b|venv\b)\w|\.{1,2}[\\/][^\s"';|&<>]*\.exe\b|\b(?:python[\d.]*|py|node|deno|bun|ruby|php|perl|lua|java|pwsh|powershell)(?:\.exe)?["']?\s[^|;&\n]*[\w)-]\.(?:py|[cm]?[jt]s|rb|php|pl|lua|jar|ps1)\b|^\s*(?:cmd(?:\.exe)? \/c\s+|Start-Process\s+(?:-FilePath\s+)?|call\s+|&\s*)?["']?(?:\.{1,2}[\\/]|[a-z]:[\\/])?[^\s"';|&<>]*\.(?:bat|cmd|ps1|sh)\b/i
 const NO_TRY_RE = /(?:^|\s)(?:--?version|-V|--help|\/\?)(?:\s|$)|\bpy_compile\b|\bvcvars\w*|\bVsDevCmd\b|\bnode\s+(?:--check|-c)\b|\b(?:winget|choco|scoop|pip3?|vcpkg)\s+(?:install|list|search|show|download)\b/i
 const NOT_STARTED_RE = /is not recognized as|command not found|CommandNotFoundException|cannot find the (?:path|file) specified|No such file or directory|MSB1009/i
-const REMAKE_RE = /\b(?:remak\w*|rewrit\w*|re-?implement\w*|re-?creat\w*|from scratch|replacement|port(?:ed|ing)?)\b/i
+// Words that replace the whole thing, not a part of it ("rewrite the intro" and "replace the old logo" are ordinary work).
+const REMAKE_RE = new RegExp(["\\bremak(?:e|ing)\\b",
+  "\\b(?:rewrit(?:e|ing)|re-?implement(?:ing)?|re-?creat(?:e|ing)|replac(?:e|ing)) (?:everything|(?:the|this|their|your|my|all) (?:[\\w-]+ ){0,3}THING)\\b",
+  "\\b(?:rewrit(?:e|ing)|re-?implement(?:ing)?) it\\b",
+  "\\b(?:write|build|make|create|writing|building|making|creating) (?:a|an|our own|your own) (?:[\\w-]+ ){0,3}replacement\\b",
+  "\\b(?:a|an|one|our own|your own) (?:[\\w-]+ ){0,2}new (?:[\\w-]+ ){0,4}(?:program|app|application|website|engine|implementation|code ?base)\\b", "\\bnew (?:[\\w-]+ ){0,3}THING\\b[^.\\n]{0,60}\\bfrom scratch\\b",
+].join("|").replace(/THING/g, "(?:program|app|application|project|site|website|system|tool|engine|code|code ?base|source|software|version|server|client|implementation|script|thing|one)"), "i")
+const NOT_REPLACE_RE = /\b(?:not|never|don'?t|without|avoid|rather than|instead of|no need to)\b[^.;:,\n]{0,30}$/i
+const MAY_RE = /\b(?:may|might|can|could|if|allowed|free to|either|optional\w*)\b/i
 const TRY_FIRST_RE = /\bTRY FIRST\s*[:\-\u2013\u2014]/
 // Did the run fail? The exit code is lost behind a pipe, so the output counts too.
 const RUN_FAILED_RE = /\berror\s*[A-Z]{0,6}\d*\s*:|\bfatal error\b|Traceback \(most recent|\bBUILD FAILED\b|\bunhandled exception\b|\b[1-9]\d* (?:errors?|failed|failures?)\b/i
@@ -88,12 +97,14 @@ const RUN_FAILED_RE = /\berror\s*[A-Z]{0,6}\d*\s*:|\bfatal error\b|Traceback \(m
 const REPAIR_RE = /\b(?:Set-Content|Add-Content|WriteAll(?:Text|Lines|Bytes))\b|\bsed\s+-i|\bgit apply\b|\/upgrade\b|\bvcupgrade\b|\b(?:convert|migrate|upgrade)\b|\b(?:winget|choco|scoop|pip3?|npm|pnpm|yarn|vcpkg|dotnet add|nuget)\s+(?:install|add|i|package|restore)\b/i
 const MAX_TRY_REFUSALS = 2
 const TRY_ORDER = "[Memory System: nobody has really tried what is already in this folder. Do that first, on a copy: find or install the tools, then build or run it. " +
-  "The first error is where the work starts, whatever the text above says about stopping early: repair it (convert an old project format, add missing settings or libraries, correct the code) and run it again. " +
+  "The first error is where the work starts, whatever the text above says about stopping early: repair it (add the missing settings, files or libraries, update what is out of date, correct the code) and run it again. " +
   "Stop when it works, or when you can say what is left after real repairs: how many parts build or run, how many don't, and which kinds of errors remain. Report the exact commands and errors."
+const RUN_ONCE = "[Memory System: no helper has built, run or opened what is already in this folder yet. Do that once before you change it, so you know what worked before. If it already fails, give the exact error in your report.]"
 // One helper gets at most this many not-yet-built tasks when the job is big. "Big" is measured, not judged by the model:
 // it called a 3,600-file project "small" and gave one builder all seven goals. Small existing projects may be batched
 // (that halved the time in the benchmark).
-const MAX_BATCH = 3, BIG_FILES = 200, MAX_BATCH_REFUSALS = 2
+// A handful of tasks from a short request (a script, a page, a few fixes) is not cut up: one line asks for one at a time.
+const MAX_BATCH = 3, BIG_FILES = 200, MAX_BATCH_REFUSALS = 2, SHORT_REQUEST = 1200
 const CHECKER_NOTE = "[Memory System - for the checker]"
 const TASK_RESULT_MAX = 4000   // characters of a helper's report the coordinator sees (the full report is saved)
 
@@ -854,7 +865,7 @@ const server = async (ctx) => {
       s.tryFailed = (s.tryFailed || 0) + 1
       s.repaired = false
       if (!t.tried && s.tryFailed <= 3 && looksForCause(s) && output && typeof output.output === "string") output.output += "\n\n[Memory System: a first try that fails is normal, and the error names the next step. " +
-        "Repair it on your copy (convert an old project format, add the missing setting or library, correct the code), then run it again.]"
+        "Repair it on your copy (add the missing setting, file or library, update what is out of date, correct the code), then run it again.]"
     }
   }
   const createdFiles = new Set()      // names of files the helpers made themselves
@@ -1015,11 +1026,14 @@ const server = async (ctx) => {
   // ---- commands that need longer than Kilo's 2 minutes
   const killedCommands = new Map()                       // command -> the longest limit it was stopped at (ms)
   const commandKey = (c) => String(c || "").split(/\s*(?:>|;|\|)/)[0].replace(/\s+/g, " ").trim().toLowerCase()
+  // Each part of a command line on its own: listing or copying build.bat takes no time, running it does.
+  const takesLong = (command) => command.split(/[;\n|&]/).some((c) => LONG_CMD_RE.test(c) && !READ_ONLY_CMD_RE.test(c) && !SHELL_WRITE_RE.test(c) &&
+    !/^\s*[({]*\s*(?:if\s*\(\s*)?(?:Test-Path|Get-Content|copy|xcopy|robocopy|del|cp|mv|rm)\b|\bpy_compile\b|\bnode\s+(?:--check|-c)\b|(?:^|\s)--?version\b/i.test(c))
   function giveTime(args) {
     const killed = killedCommands.get(commandKey(args.command)) || 0
     const asked = Number(args.timeout) || 0
     let ms = asked
-    if (!asked && LONG_CMD_RE.test(args.command)) ms = LONG_CMD_MS
+    if (!asked && takesLong(args.command)) ms = LONG_CMD_MS
     if (killed && (ms || 120000) <= killed * 2) ms = Math.min(MAX_CMD_MS, Math.max(killed * 3, LONG_CMD_MS))
     if (ms && ms !== asked) { args.timeout = ms; log(`gave a command ${Math.round(ms / 60000)} minutes: ${oneLine(args.command, 100)}`) }
   }
@@ -1181,9 +1195,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           else {
             st.tryRefused = (st.tryRefused || 0) + 1
             log(`${st.tryRefused <= MAX_TRY_REFUSALS ? "refused a brief" : "let a brief go out"}: no helper has built or run what is already in the folder`)
-            if (st.tryRefused <= MAX_TRY_REFUSALS) throw new Error("Refused by the Memory System: this folder already has source code, and no helper has built or run any of it yet. " +
+            if (st.tryRefused <= MAX_TRY_REFUSALS) throw new Error("Refused by the Memory System: this brief replaces what is already in the folder, and no helper has built or run any of that yet. " +
               "Reading it is not trying it, and \"too old\" is an opinion. Send a builder whose brief has a line starting with \"TRY FIRST:\" - build or run what is there, on a copy: find or install the tools, " +
               "fix the first errors, report the exact commands, the errors and how much works. Then plan with that result: keep the original, repair it, or choose another way if the user allows it. " +
+              "If the brief only adds to or changes what is there, say that instead of calling it new or a remake. " +
               "If you told the user it can't be done, correct that: it was not tried.")
             a.prompt += "\n\n" + TRY_ORDER + " Go on with the rest of this brief only after that.]"
           }
@@ -1198,9 +1213,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               "If you choose another way because the user allows it, send this brief again: it will go out. Then tell the user that you chose it, and how far the try really went.")
           }
         }
+        if (a.subagent_type === "builder" && !a.prompt.includes(TRY_ORDER) && neverRun()) a.prompt += "\n\n" + RUN_ONCE
         if (a.subagent_type === "builder" && st) {
-          const why = batchTooBig(a.prompt)
-          if (why) {
+          const { why, short } = batchTooBig(a.prompt)
+          if (why && short) a.prompt += "\n\n[Memory System: these are several tasks. Do them one after the other, run each before the next, and report on each by its number.]"
+          else if (why) {
             st.batchRefused = (st.batchRefused || 0) + 1
             log(`${st.batchRefused <= MAX_BATCH_REFUSALS ? "refused a brief" : "let a brief go out in spite of its size"}: ${why}`)
             if (st.batchRefused <= MAX_BATCH_REFUSALS) throw new Error(`Refused by the Memory System: ${why} ` +
@@ -1446,13 +1463,22 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
   function nothingTried(brief) {
     const t = loadTasks(project)
     if (t.tried || t.tries || (!t.tryAsked && t.items.some((i) => i.built || i.status === "done"))) return false    // a try that ran nothing is no try
-    return needsTry(t, brief)
+    return TRY_FIRST_RE.test(String(brief || "")) ? hasOriginal(t) : needsTry(t, brief)
+  }
+  function replaces(text) { return String(text || "").split(/\n|(?<=[.;!?])\s+/).filter((l) => { const m = l.match(REMAKE_RE); return m && !NOT_REPLACE_RE.test(l.slice(0, m.index)) }) }
+  function hasOriginal(t) { return t.items.length >= CHECKED_JOB_SIZE && projectSize(project.dir).code }
+  // A big folder that nobody has run yet: the first builder is asked to run it once before changing it (never refused).
+  function neverRun() {
+    const t = loadTasks(project)
+    if (t.tried || t.tries || t.items.length < CHECKED_JOB_SIZE || t.items.some((i) => i.built || i.status === "done")) return false
+    const { files, code } = projectSize(project.dir)
+    return code && files > BIG_FILES
   }
   function needsTry(t, brief) {
-    const job = t.items.length >= CHECKED_JOB_SIZE, remake = REMAKE_RE.test(String(brief || ""))
-    if (!job && !remake) return false
-    const { files, code } = projectSize(project.dir)
-    return code && (files > BIG_FILES || (job && remake))
+    if (t.items.length < CHECKED_JOB_SIZE || !replaces(brief).length) return false
+    // "Rewrite this program in ..." or "make a new app" in the user's own words is their choice. "You may rewrite it" is not.
+    if (replaces(t.request).some((l) => !MAY_RE.test(l))) return false
+    return projectSize(project.dir).code
   }
 
   // The original was run, failed, and nobody repaired anything: asked about once per list, then the choice is free.
@@ -1480,7 +1506,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
   // ---- a big job goes to the builders in parts
   function batchTooBig(brief) {
     const open = loadTasks(project).items.filter((i) => i.status === "todo" || i.status === "doing")
-    if (open.length <= MAX_BATCH) return ""
+    if (open.length <= MAX_BATCH) return {}
     const named = new Set()
     for (const m of String(brief || "").matchAll(/\bT(\d{1,3})(?:\s*(?:-|\u2013|to)\s*T?(\d{1,3})\b)?/g)) {
       const from = +m[1], to = m[2] ? +m[2] : from
@@ -1491,10 +1517,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     const asks = named.size ? null : wishWords(brief)
     const covers = (i) => { const w = [...wishWords(i.text)]; return !!asks && w.length >= 2 && w.filter((x) => asks.has(x)).length >= w.length / 2 }
     const batch = open.filter((i) => !i.built && (i.status === "doing" || named.has(i.id) || covers(i)))
-    if (batch.length <= MAX_BATCH) return ""
+    if (batch.length <= MAX_BATCH) return {}
     const { files, code } = projectSize(project.dir)
-    if (code && files <= BIG_FILES) return ""
-    return `this brief gives one builder ${batch.length} tasks at once (${batch.map((i) => "T" + i.id).join(", ")}), and this is a big job (${code ? `more than ${BIG_FILES} files` : "a new program, nothing is built yet"}).`
+    if (code && files <= BIG_FILES) return {}
+    const short = batch.length <= 2 * MAX_BATCH && String(loadTasks(project).request || "").length < SHORT_REQUEST
+    return { short, why: `this brief gives one builder ${batch.length} tasks at once (${batch.map((i) => "T" + i.id).join(", ")}), and this is a big job (${code ? `more than ${BIG_FILES} files` : "a new program, nothing is built yet"}).` }
   }
 
   // ---- the checker works from the user's own words, not from the coordinator's shortened version
@@ -1509,7 +1536,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
     const open = t.items.some((i) => i.status !== "done")
     const words = (open && t.request) || (st && st.request) || ""
     const later = open && t.request ? t.later || [] : []
-    const doing = t.items.filter((i) => i.status === "doing")
+    const doing = t.items.filter((i) => i.status === "doing"), loose = open ? looseWishes(t).slice(0, 10) : []
     return `\n\n${CHECKER_NOTE}\n` +
       (words ? "The user's own request, word for word. It outranks everything above: where the brief is shorter or softer, these words decide. " +
         "Check the part this brief is about, and report anything the result breaks or leaves out.\n<user-request>\n" + clip(words, LIMIT.request, project.tasksView) + "\n</user-request>\n" : "") +
@@ -1517,8 +1544,11 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       "\nYour report must also contain these lines:\n" +
       (doing.length > 1 ? "One line for EACH task, starting with its number, then OK, FAIL or NOT CHECKED, then your own proof. For example \"T9: OK - <proof>\". The tasks:\n" +
         doing.map((i) => `- T${i.id} ${oneLine(i.text, 160)}`).join("\n") + "\n" : "") +
-      "LIKE THE USER: <how you used the finished result the way the user will - started it the normal way, then clicked, typed or ran what they would - and what happened>\n" +
-      "A test mode, script or screenshot option the builder wrote does not count for that line. If you really can't, write: LIKE THE USER: not possible - <why>\n"
+      "LIKE THE USER: <how you used the finished result the way the user will - a page or program: start it the normal way, then click and type; a script or command: run it on real input; a library or service: call it from outside - and what happened>\n" +
+      "A test mode, script or screenshot option the builder wrote does not count for that line. If you really can't, write: LIKE THE USER: not possible - <why>\n" +
+      // (Seen: a result ignored "use the files in ..." from the text around the goals, and two checkers did not mention it.)
+      (loose.length ? "ALSO ASKED: the user wrote this too and no task covers it. Name every line the finished result does not keep to (or write: all kept):\n" +
+        loose.map((l) => "- " + oneLine(l, 200)).join("\n") + "\n" : "")
   }
 
   // ---- which helper last touched the task that is in progress (for the "checked before done" rule)
@@ -1733,9 +1763,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           "browser. Use it at most once per fix, after the syntax check passes. It cannot tell how the page looks: that is for the user to judge.",
         args: {
           target: z.string().describe("full path of the .html file, or a URL"),
-          wait: z.number().optional().describe("seconds to let the page run after loading (default 10)"),
+          wait: z.number().optional().describe("seconds to let the page run after loading (default 10, at most 1800: use a long one only when the task is that it keeps running)"),
           until: z.string().optional().describe("instead of wait: JavaScript that becomes true when the page is ready, e.g. window.ready === true"),
-          checks: z.array(z.string()).optional().describe("JavaScript expressions to evaluate at the end, e.g. document.querySelectorAll('.card').length"),
+          checks: z.array(z.string()).optional().describe("JavaScript expressions to evaluate at the end, one after the other, e.g. document.querySelectorAll('.card').length. An async function that clicks and types is fine: return only the values you need, a long answer is cut."),
+          limit: z.number().optional().describe("seconds the whole run may take (default 90, or longer when wait is longer; at most 1800). Raise it when your checks themselves take long."),
           screenshot: z.string().optional().describe("path for a .png - only if someone will really look at it"),
         },
         async execute(args) {
@@ -1744,13 +1775,15 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           if (!/^[a-z][a-z0-9+.-]*:/i.test(target) || /^[a-z]:[\\/]/i.test(target)) target = path.resolve(dir, target)
           const a = [PAGE_CHECK, target]
           if (args.until) a.push("--until", String(args.until))
-          else if (args.wait !== undefined) a.push("--wait", String(Math.max(0, Math.min(60, Number(args.wait) || 0))))
+          else if (args.wait !== undefined) a.push("--wait", String(Math.max(0, Math.min(1800, Number(args.wait) || 0))))
+          const limit = Math.min(1900, Math.max(90, Number(args.limit) || 0, args.until ? 0 : (Number(args.wait) || 0) + 60))
+          a.push("--timeout", String(limit))
           for (const e of args.checks || []) a.push("--eval", String(e))
           if (args.screenshot) a.push("--shot", path.resolve(dir, String(args.screenshot)))
           log(`page_check ${win(target)}`)
           markTried(`page_check ${target}`)
-          let r = await run("node", a, dir, 150000)
-          if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, 150000)
+          let r = await run("node", a, dir, (limit + 60) * 1000)
+          if (!r.ok && !r.out && /ENOENT|not recognized|not found/i.test(r.err)) r = await run("C:/Program Files/nodejs/node.exe", a, dir, (limit + 60) * 1000)
           return r.out || ("The page check could not run: " + oneLine(r.err, 500))
         },
       }),

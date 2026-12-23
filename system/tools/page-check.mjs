@@ -107,8 +107,9 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) { try { process.o
 // ------------------------------------------------------------------ report
 const started = Date.now()
 const secs = () => ((Date.now() - started) / 1000).toFixed(1)
-const report = { loaded: "", until: "", exceptions: [], consoleErrors: [], failed: [], evals: [], shot: "" }
+const report = { loaded: "", until: "", exceptions: [], consoleErrors: [], failed: [], evals: [], shot: "", running: "" }
 function short(s, n = 300) { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "..." : s }
+function answer(s, n = 2500) { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + `... (cut: ${s.length} characters in all, return less)` : s }
 function finish(problem) {
   const out = [`PAGE CHECK: ${url}`]
   if (problem) out.push(`PROBLEM: ${problem}`)
@@ -118,13 +119,18 @@ function finish(problem) {
   out.push(`console errors: ${report.consoleErrors.length}`, ...report.consoleErrors.slice(0, 8).map((x) => "  - " + x))
   if (report.failed.length) out.push(`failed downloads: ${report.failed.length}`, ...report.failed.slice(0, 6).map((x) => "  - " + x))
   for (const e of report.evals) out.push(`eval ${e}`)
+  if (report.running) out.push(`eval ${report.running}`)
   if (report.shot) out.push(`screenshot: ${report.shot}`)
   closeBrowser()
   out.push(`browser: closed (ran ${secs()} s)`)
   console.log(out.join("\n"))
   process.exit(problem ? 1 : 0)
 }
-const hard = setTimeout(() => finish(`hard time limit of ${opt.timeout} s reached`), opt.timeout * 1000)
+// At the limit: say what was still running, keep the results so far, and still take the picture.
+const hard = setTimeout(async () => {
+  await Promise.race([shoot().catch(() => {}), sleep(5000)])
+  finish(`hard time limit of ${opt.timeout} s reached` + (report.running ? " while a check was still running (its line is below)" : ""))
+}, opt.timeout * 1000)
 
 // ------------------------------------------------------------------ talk to it (Chrome DevTools Protocol)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -146,6 +152,15 @@ function send(method, params = {}) {
   return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }))
 }
 function on(method, fn) { listeners.push([method, fn]) }
+
+async function shoot() {
+  if (!opt.shot || !ws || report.shot) return
+  const r = await send("Page.captureScreenshot", { format: "png" })
+  const f = path.resolve(opt.shot)
+  fs.mkdirSync(path.dirname(f), { recursive: true })
+  fs.writeFileSync(f, Buffer.from(r.data, "base64"))
+  report.shot = f
+}
 
 async function main() {
   const port = await devtoolsPort()
@@ -192,7 +207,7 @@ async function main() {
     const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true, timeout: 10000 })
     if (r.exceptionDetails) return "ERROR: " + short((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text, 200)
     const v = r.result ? (r.result.value !== undefined ? r.result.value : r.result.description) : undefined
-    return v === undefined ? "undefined" : short(typeof v === "string" ? v : JSON.stringify(v), 500)
+    return v === undefined ? "undefined" : answer(typeof v === "string" ? v : JSON.stringify(v))
   }
   if (opt.until) {
     const limit = started + (opt.timeout - 5) * 1000
@@ -202,14 +217,14 @@ async function main() {
       await sleep(500)
     }
   } else await sleep(opt.wait * 1000)
-  for (const e of opt.evals) report.evals.push(`${short(e, 80)} => ${await evaluate(e)}`)
-  if (opt.shot) {
-    const r = await send("Page.captureScreenshot", { format: "png" })
-    const f = path.resolve(opt.shot)
-    fs.mkdirSync(path.dirname(f), { recursive: true })
-    fs.writeFileSync(f, Buffer.from(r.data, "base64"))
-    report.shot = f
+  for (const e of opt.evals) {
+    const from = Date.now()
+    report.running = `${short(e, 80)} => NOT FINISHED at the time limit (check ${report.evals.length + 1} of ${opt.evals.length}, started after ${secs()} s): a loop or an await in it takes too long`
+    const v = await evaluate(e), took = (Date.now() - from) / 1000
+    report.running = ""
+    report.evals.push(`${short(e, 80)} => ${v}${took > 5 ? ` (took ${took.toFixed(0)} s)` : ""}`)
   }
+  await shoot()
   clearTimeout(hard)
   finish(report.exceptions.length || !loaded ? "the page has errors (listed below)"
     : opt.until && !report.until ? "the --until condition never became true" : "")

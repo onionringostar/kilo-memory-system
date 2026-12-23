@@ -227,3 +227,21 @@ typed-while-pending case), compaction, shrinking and the backup with secret scan
   warning). Small existing projects may still be batched, and so may fixes to tasks that were already built.
 - Only the numbered goals became tasks. Plugin: `start`/`add` list the parts of the request that no task mentions, and once more
   before the last task is closed. It is word matching: it can list a line too many, and the model decides.
+
+## For any kind of project (2026-12-23, after the user asked not to lean towards games)
+The rules above came from one kind of test: a big old program and a long request. Tried on an app, a website, a script and small
+fixes they got in the way, so:
+- "Try the original first" now only holds back a brief that REPLACES what is there. Work that keeps it (a feature, a fix, a page) is
+  never refused; in a folder with more than 200 files the builder is asked to run it once before the first change. A rewrite the
+  user asked for in so many words is their choice; "you may rewrite it" is not such an ask.
+- "It can't be done" no longer reacts to lines about how a program behaves ("guests can't use it, show a message instead").
+- Up to 6 tasks from a short request (under 1200 characters) go to one builder, with the order to do them one by one. Longer
+  requests and more tasks are still split into parts of 3.
+- Checkers are told how to use a page, a script or a library like the user would, and get the user's wishes that no task holds
+  (ALSO ASKED). In the third run the result ignored "use the files in ..." and neither checker said so.
+- page_check: a helper ran it seven times because answers were cut at 500 characters and a run that hit the 90 s limit lost
+  everything. Now answers go up to 2500 characters and say when they are cut, the limit can be raised (`limit`, up to 1800 s, and
+  `wait` too), and a run that hits it keeps its answers, names the check that hung and still takes the picture.
+- Listing or copying a build script no longer gets the half hour that running one gets.
+- Agent and skill texts: examples from games and 3D scenes replaced by general ones. New for the coordinator: never make the product
+  easier only so that a check can pass (seen: the program was softened because a test script could not finish it).
