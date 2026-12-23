@@ -86,7 +86,7 @@ export function makeHome(home, { model, mode, systemRoot, systemDir }) {
   const move = s => roots.reduce((t, r) => t.replaceAll(r + "/system/", fwd(ms) + "/system/"), s)
   if (mode === "plain") {
     delete cfg.agent; delete cfg.default_agent; delete cfg.plugin; delete cfg.instructions
-    cfg.permission = { "*": "allow", bash: { "*": "allow", ...Object.fromEntries(ASK.map(a => [a, "ask"])) } }
+    cfg.permission = { "*": "allow", bash: { "*": "allow", ...Object.fromEntries([...ASK, ...INSTALL].map(a => [a, "ask"])) } }
     fs.writeFileSync(path.join(conf, "kilo.json"), JSON.stringify(cfg, null, 2))
   } else {
     for (const d of ["settings", "memory"]) fs.mkdirSync(path.join(ms, d), { recursive: true })
@@ -94,11 +94,14 @@ export function makeHome(home, { model, mode, systemRoot, systemDir }) {
     fs.writeFileSync(path.join(ms, "settings", "model-context.txt"), String(model.settings.context || 65536))
     fs.mkdirSync(path.join(conf, "plugin"), { recursive: true })
     fs.copyFileSync(path.join(systemDir, "kilo-config", "plugin", "memory-system.js"), path.join(conf, "plugin", "memory-system.js"))
-    fs.writeFileSync(path.join(conf, "kilo.jsonc"), move(jsonc))
+    fs.writeFileSync(path.join(conf, "kilo.jsonc"), move(jsonc).replace(/("git clean\*":\s*"ask")/, (_, x) => [x, ...INSTALL.map(a => `${JSON.stringify(a)}: "ask"`)].join(",\n      ")))
     fs.writeFileSync(path.join(conf, "kilo.json"), move(JSON.stringify(cfg, null, 2)))
   }
   return home
 }
+// Tests leave the PC as it was: packages in the project folder are fine, programs for the whole PC are not. Only in tests.
+const INSTALL = ["*winget*install*", "*winget*upgrade*", "*choco*install*", "*scoop*install*", "*msiexec*", "npm install -g*", "npm i -g*", "npm install --global*"]
+const isInstall = cmd => /\b(winget|choco|scoop)(\.exe)?\b.*\b(install|upgrade)\b|\bmsiexec\b|\bnpm(\.cmd)?\s+(i|install)\b.*\s(-g|--global)\b/i.test(cmd)
 const ASK = ["rm *", "rmdir *", "del *", "erase *", "rd *", "Remove-Item *", "format *", "git push*", "git reset --hard*", "git clean*"]
 
 export class Kilo {
@@ -145,7 +148,7 @@ export class Kilo {
     for (const p of await this.api("GET", "/permission").catch(() => [])) {
       const cmd = String(p.metadata?.command || p.patterns?.join(" ") || ""), ok = staysInside(cmd, this.project)
       this.asked.push(`${ok ? "allowed" : "refused"}: ${cmd.slice(0, 200)}`)
-      await this.api("POST", `/permission/${p.id}/reply`, ok ? { reply: "once" } : { reply: "reject", message: "Not allowed: only delete things inside the project folder, named one by one with a path from there." }).catch(() => {})
+      await this.api("POST", `/permission/${p.id}/reply`, ok ? { reply: "once" } : { reply: "reject", message: isInstall(cmd) ? "Please don't install programs on this PC for this. Packages inside the project folder are fine. Use what is there." : "Not allowed: only delete things inside the project folder, named one by one with a path from there." }).catch(() => {})
     }
   }
   async busy() { return Object.values(await this.api("GET", "/session/status")).filter(s => s.type !== "idle") }
@@ -170,6 +173,7 @@ export class Kilo {
 
 // May this delete command run without the user? Only when every path in it is inside the project folder.
 export function staysInside(cmd, project) {
+  if (isInstall(cmd)) return false
   if (/^\s*format\b|git\s+push|\$env:|\$HOME|%\w+%|~|\.\.|\$\(|`/i.test(cmd)) return false
   const root = fwd(path.resolve(project)).toLowerCase()
   const full = [...cmd.matchAll(/["']?((?:[a-z]:|\\\\|(?<![\w.*\-:])\/(?=\w{2}))[^"'|;&]*)/gi)].map(m => fwd(m[1].trim()).toLowerCase())

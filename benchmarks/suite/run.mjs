@@ -25,7 +25,7 @@ const RESULTS = path.join(BENCH, "results", "suite"), CACHE = path.join(SUITE, "
 const WORK = path.join(process.env.BENCH_PROJECTS || path.dirname(ROOT), "Kilo Runs")
 const WIN = process.platform === "win32"
 const FINISHED = "Is everything I asked for finished, and did you see it work? Start your answer with YES or NO (NO if anything is missing or was not tried out), then say in a few words what is missing. Don't start any new work now."
-const LEFT = "Please finish what is left."
+const LEFT = "Please finish what is left, as far as that is possible with what is on this PC. If something can't be tried out here, just say so."
 const STUCK_MINUTES = Number(process.env.SUITE_STUCK_MINUTES || 25)
 
 const json = f => { try { return JSON.parse(fs.readFileSync(f, "utf8")) } catch { return null } }
