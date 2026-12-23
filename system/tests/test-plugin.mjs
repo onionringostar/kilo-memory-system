@@ -574,10 +574,22 @@ console.log("Big jobs in parts, and no wish lost")
     const first = await tasks({ action: "start", request: REQ, items: goals })
     const send = async (prompt) => { const o = { args: { subagent_type: "builder", prompt } }; try { await x["tool.execute.before"]({ sessionID: id, tool: "task" }, o); return o.args.prompt } catch (e) { return "REFUSED " + e.message } }
     const back = (subagent_type, output) => x["tool.execute.after"]({ sessionID: id, tool: "task", args: { subagent_type, prompt: "p" } }, { output })
-    return { tasks, first, send, back }
+    return { x, tasks, first, send, back }
   }
   const all = async (j, status) => { for (let id = 1; id <= 5; id++) await j.tasks({ action: "update", id, status }) }
   const b = await job(big, "big1")
+  // Nothing in a big folder was ever built or run: the first builder has to try it, whatever words the brief uses.
+  sessions.ses_b = { parentID: "big1" }
+  const list = () => JSON.parse(read(`${HOME}/memory/projects/big-app/tasks.json`))
+  const ran = async (command, output, exit) => { const o = { output, metadata: { exit } }; await b.x["tool.execute.after"]({ sessionID: "ses_b", tool: "bash", args: { command } }, o) }
+  await b.x["chat.message"]({ sessionID: "ses_b", agent: "researcher" }, { parts: [{ type: "text", text: "look" }] })
+  ok(/^REFUSED.*TRY FIRST:/.test(await b.send("TASK T1: a new program. The old code is too old - remake, don't port it.")), "a big job on existing code: the first builder is refused when nobody has built or run that code")
+  ok(/Do not write a replacement in this step/.test(await b.send("TRY FIRST: build the old code on a copy")), "...a brief that tries it first goes out, with the order spelled out")
+  await b.back("builder", "I read the project files. Too old.")
+  for (const [c, out] of [["python --version", "3.12"], ["Get-Content build.bat", "x"], ["Copy-Item build.bat F:/copy/build.bat", ""], ["pip install scons", "ok"], ["msbuild old.sln", "'msbuild' is not recognized as an internal or external command"]]) await ran(c, out, 0)
+  ok(!list().tried && /^REFUSED/.test(await b.send("TASK T1: write the new menu")), "...a version, a copy, an install or a missing tool is no try, and neither is a report without one")
+  await ran("Copy-Item old F:/copy -Recurse; & \"C:\\Program Files\\VS\\MSBuild.exe\" F:/copy/old.sln /m", "error C1083: cannot open include file", 1)
+  ok(/MSBuild/.test((list().tried || {}).command) && await b.send("TASK T1: remake the menu, we chose that") === "TASK T1: remake the menu, we chose that", "...after a real build, also a failed one, the choice is free")
   b.first = b.first.split("# Task list")[0]            // the list below it repeats the whole request
   ok(/Art folder for the pieces/.test(b.first) && /Never change anything inside/.test(b.first) && !/- the menu opens/.test(b.first) && !/friend of mine/.test(b.first), "start lists the wishes no task mentions, without the goals or the background")
   ok(/^REFUSED.*5 tasks at once/.test(await b.send("TASK T1-T5 (batch): build it all")), "a big project: one builder for T1-T5 is refused, also when they are not set to doing")
@@ -587,6 +599,7 @@ console.log("Big jobs in parts, and no wish lost")
   ok(/^REFUSED/.test(await b.send("build")), "...five tasks set to doing are refused too")
   ok(/part by part/.test(await b.send("build")), "...and after two refusals it goes out with a warning (no endless loop)")
   const s = await job(small, "small1"); await all(s, "doing")
+  ok(/^REFUSED.*TRY FIRST:/.test(await s.send("Make a new program from scratch")), "a small project: only a brief that replaces it needs a try first")
   ok(await s.send("TASK T1-T5: five small changes") === "TASK T1-T5: five small changes", "a small existing project may still be done in one batch")
   const n = await job(fresh, "new1"); await all(n, "doing")
   ok(/^REFUSED.*new program/.test(await n.send("build all")), "a new program is not a small job")
