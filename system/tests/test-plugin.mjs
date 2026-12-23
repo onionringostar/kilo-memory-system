@@ -354,6 +354,86 @@ nudged = []
 for (let i = 1; i <= 50; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bk2", tool: "read", args: { filePath: "y" } }, o); if (/look-ups in a row/.test(o.output)) nudged.push(o.output) }
 ok(nudged.length >= 2 && /a\.js/.test(nudged[0]), "a builder that changed something and then only looks around is reminded, with the files it changed")
 
+console.log("Bug hunts are not refused look-ups")
+{
+  sessions.bh = { parentID: "s1" }
+  await say("bh", "builder", "TASK T2: the program stops right after it starts. Find the cause of the crash and fix it.")
+  const said = []
+  for (let i = 1; i <= 26; i++) { const o = { output: "x" }; await h["tool.execute.after"]({ sessionID: "bh", tool: "read", args: { filePath: "y" } }, o); if (/Memory System/.test(o.output)) said.push([i, o.output]) }
+  ok(await tryCall("bh", "read", { filePath: "x" }) === "ran", "a builder that must find a cause is never refused a look-up")
+  ok(said.length === 1 && said[0][0] === 25 && /ruled out/.test(said[0][1]), "...it is only asked to write down what is certain and what is ruled out")
+}
+
+console.log("A helper that is stopped halfway")
+{
+  const list = () => fs.readdirSync(P + "/reports").filter((f) => f.endsWith("-unfinished.md"))
+  const abort = (id) => h.event({ event: { type: "message.updated", properties: { info: { id: "m9", sessionID: id, role: "assistant", error: { name: "MessageAbortedError", data: {} } } } } })
+  const brief = "TASK T3: find out why the export is empty and fix it."
+  sessions.ses_stop = { parentID: "s1" }
+  await say("ses_stop", "builder", brief)
+  const n0 = list().length
+  await reply("ses_stop", "The cache theory is ruled out: the export is empty with the cache switched off as well.")
+  await reply("ses_stop", "Cause: writer.js:40 closes the file before the rows are written. Fix: wait for the rows first.")
+  await h["tool.execute.after"]({ sessionID: "ses_stop", tool: "bash", args: { command: "npm test" } }, { output: "1 failed", metadata: { exit: 1 } })
+  await h["tool.execute.after"]({ sessionID: "ses_stop", tool: "edit", args: { filePath: PROJ + "/src/writer.js" } }, { output: "ok" })
+  ok(list().length === n0 + 1, "a helper's findings are on disk while it works (also survives closing Kilo)")
+  sessions.main2 = {}
+  await say("main2", "coordinator", "go on")
+  ok(!/stopped before they could report/.test(await sysFor("main2")), "a helper that is still working is not listed as stopped")
+  await abort("ses_stop")
+  const f = list().map((x) => read(P + "/reports/" + x)).find((x) => x.includes(brief)) || ""
+  ok(f.includes(brief) && /cache theory is ruled out/.test(f) && /writer\.js:40/.test(f) && /src\/writer\.js/.test(f) && /npm test` -> exit 1/.test(f), "the kept report has the brief, the findings, what was ruled out, the files and the commands")
+  sessions.main3 = {}
+  await say("main3", "coordinator", "resume")
+  const block = await sysFor("main3")
+  ok(/stopped before they could report/.test(block) && /writer\.js:40/.test(block), "the next main chat is told about it, with its last words")
+  const msgs = () => [{ info: { id: "a1", role: "assistant", sessionID: "main3" }, parts: [{ type: "tool", tool: "task", callID: "c1", state: { status: "error", error: "Tool execution aborted", input: { prompt: brief } } }] }]
+  const m1 = msgs(), m2 = msgs()
+  await h["experimental.chat.messages.transform"]({}, { messages: m1 }); await h["experimental.chat.messages.transform"]({}, { messages: m2 })
+  ok(/unfinished\.md/.test(m1[0].parts[0].state.error) && m1[0].parts[0].state.error === m2[0].parts[0].state.error, "the stopped call itself points to the file, the same way in every request")
+  sessions.ses_fine = { parentID: "s1" }
+  await say("ses_fine", "builder", "TASK T4: rename the button."); await reply("ses_fine", "The button is renamed in ui.js:12 and the page still loads as before.")
+  const n1 = list().length
+  await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "TASK T4: rename the button." } }, { output: '<task id="ses_fine" state="completed">Done: renamed.</task>' })
+  ok(list().length === n1 - 1 && list().length === n0 + 1, "a helper that reports normally leaves only its real report")
+}
+
+console.log("Commands that need more time")
+{
+  const time = async (args) => { await h["tool.execute.before"]({ sessionID: "bh", tool: "bash" }, { args }); return args.timeout }
+  ok(await time({ command: 'cmd /c "build_all.bat > b.log 2>&1"' }) === 1800000 && await time({ command: "npm ci" }) === 1800000 && await time({ command: "cargo build --release" }) === 1800000, "builds and installs get 30 minutes when no limit was given")
+  ok(await time({ command: "git status" }) === undefined && await time({ command: "dist\\start.bat" }) === undefined && await time({ command: "npm run dev" }) === undefined, "other commands, programs and servers keep Kilo's limit")
+  ok(await time({ command: "npm test", timeout: 5000 }) === 5000, "a limit the model chose itself is kept")
+  const o = { output: "x\n<shell_metadata>\nshell tool terminated command after exceeding timeout 600000 ms.\n</shell_metadata>" }
+  await h["tool.execute.after"]({ sessionID: "bh", tool: "bash", args: { command: "python make_data.py > a.log", timeout: 600000 } }, o)
+  ok(/did not fail, it was stopped by the time limit \(600 s\)/.test(o.output), "a command stopped by the limit is explained")
+  ok(await time({ command: "python make_data.py > b.log", timeout: 600000 }) === 1800000, "...and gets three times as long when it is run again")
+}
+
+console.log("A chat where shortening no longer helps")
+{
+  const run = async (sid, compactAt) => {
+    sessions[sid] = { parentID: "s1" }
+    await say(sid, "builder", "build it")
+    const all = [{ info: { id: "u", role: "user", sessionID: sid }, parts: [{ type: "text", text: "build it" }] }]
+    let moves = 0, before = "", biggest = 0
+    for (let i = 0; i < 40; i++) {
+      const sent = structuredClone(all)
+      await h["experimental.chat.messages.transform"]({}, { messages: sent })
+      const now = JSON.stringify(sent)
+      if (before && !now.startsWith(before.slice(0, Math.floor(before.length * 0.5)))) moves++
+      before = now; biggest = Math.max(biggest, now.length)
+      // long calls and texts: the part that can't be shortened
+      all.push({ info: { id: sid + i, role: "assistant", sessionID: sid }, parts: [{ type: "text", text: "t".repeat(900) }, { type: "tool", tool: "bash", state: { status: "completed", input: { command: "c".repeat(1800) }, output: "o".repeat(5000) } }] })
+    }
+    return { moves, biggest }
+  }
+  const r1 = await run("hold1")
+  const plog = read(`${HOME}/system/plugin-log.txt`)
+  ok(/letting this chat be summarised once/.test(plog), "when the cuts come one after another, the chat is left to be summarised instead")
+  ok(r1.biggest < 65536 * 0.9 * 3.2, "...and a request still never outgrows the model's window if no summary comes (" + r1.biggest + " characters)")
+}
+
 console.log("A helper's chat is summarised")
 {
   sessions.ses_sum = { parentID: "s1" }

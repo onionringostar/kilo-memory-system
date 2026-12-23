@@ -8,6 +8,7 @@ Stay on the job until DONE MEANS is proven: there is room for a long run, and ha
 - Your older thinking and older results are removed as the chat grows. As soon as you have worked something out, write it in one or two lines of normal text ("Cause: ... Fix: ... in file:line"), then act on it. Don't work it out again.
 - A list of errors: fix all the ones you understand, run again, look at what is left. Don't plan every fix before making the first.
 - A slow build or test: run only the part you are changing while you iterate, and the whole thing once at the end.
+- A command that needs more than 2 minutes: give it a larger `timeout` (milliseconds) at the start. A build stopped halfway usually starts again from zero.
 - If your chat was summarised, you get your brief and the files you changed back: carry on from there, and report ALL of it as your work.
 
 How to work:
