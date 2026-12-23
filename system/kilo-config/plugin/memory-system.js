@@ -50,6 +50,25 @@ const READ_ONLY_CMD_RE = /^\s*(?:cmd(?:\.exe)?\s+\/c\s+)?["']?(?:Get-Content|gc|
 // Shell commands that (also) write files: listed among a helper's recorded facts, because no edit tool saw them.
 const SHELL_WRITE_RE = /\b(?:Set-Content|Add-Content|Out-File|WriteAll(?:Text|Lines|Bytes)|Move-Item|Copy-Item|Rename-Item|Remove-Item|New-Item)\b/i
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"])
+
+// Git Bash writes F:\x as /f/x and the temp folder as /tmp. Kilo's file tools take that for a folder "f" on the current
+// drive: the file lands in F:\f\x, the tool says "Wrote file successfully", and the model then hunts for it.
+function realPath(p) {
+  if (process.platform !== "win32" || typeof p !== "string") return p
+  const m = p.match(/^\/(?:(?:cygdrive|mnt)\/)?([a-z])(\/.*)?$/i) || p.match(/^\/([a-z]):([\\/].*)?$/i)
+  if (m && fs.existsSync(m[1] + ":/")) return m[1].toUpperCase() + ":" + (m[2] || "/")
+  return /^\/tmp(?=\/|$)/.test(p) ? os.tmpdir().replace(/\\/g, "/") + p.slice(4) : p
+}
+function realPaths(tool, a) {
+  if (!READ_TOOLS.has(tool) && !EDIT_TOOLS.has(tool) && tool !== "bash") return ""
+  let was = ""
+  const fix = (k, f) => { if (typeof a[k] === "string") { const x = f(a[k]); if (x !== a[k]) { was = was || a[k]; a[k] = x } } }
+  for (const k of ["filePath", "file_path", "path", "file", "workdir"]) fix(k, realPath)
+  if (tool === "glob") fix("pattern", realPath)
+  if (tool === "apply_patch" || tool === "patch") for (const k of ["patchText", "patch"])
+    fix(k, (x) => x.replace(/^(\*\*\* (?:(?:Add|Update|Delete) File|Move to): )(\/[^\r\n]*)/gm, (_, head, p) => head + realPath(p)))
+  return was
+}
 // Finding out WHY something fails is mostly looking: such a builder is never refused a look-up (seen: six refusals in one
 // crash hunt, after which it wrote a notes file with an early wrong guess just to get past the rule).
 const DIAGNOSE_RE = /\b(?:crash\w*|diagnos\w*|root[ -]cause|hypothes[ie]s|investigat\w*|debug(?:ging)? (?:the|a|this|why)|reproduc\w*|find (?:out )?(?:the |out )?(?:real |actual |exact )?(?:cause|reason|why)|(?:confirm|prove) the (?:\w+[ -]){0,2}cause|unknown cause|why (?:it|the|this|does|is)\b[^.\n]{0,50}\b(?:fail|crash|break|stop|hang|freez|wrong|empty|slow|miss)\w*)/i
@@ -58,6 +77,12 @@ const DIAGNOSE_RE = /\b(?:crash\w*|diagnos\w*|root[ -]cause|hypothes[ie]s|invest
 const LONG_CMD_MS = 30 * 60 * 1000, MAX_CMD_MS = 2 * 60 * 60 * 1000
 const LONG_CMD_RE = /(?:^|[\s;&|"'\\/(])(?:[\w.-]*(?:build|compile|rebuild)[\w.-]*\.(?:bat|cmd|ps1|sh|py|m?js)|(?:ms|x)build(?:\.exe)?|cmake(?:\.exe)?|ninja|n?make|gradlew?(?:\.bat)?|mvnw?|(?:cargo|go|dotnet|swift|zig) (?:build|test|install|publish|restore)|(?:npm|pnpm|yarn|bun) (?:ci|i|install|add|test|(?:run )?build)|pip3? (?:install|download|wheel)|uv (?:sync|pip)|conda (?:install|create|env)|(?:winget|choco|scoop|vcpkg|nuget)(?:\.exe)? (?:install|upgrade|restore)|pytest|ctest|docker (?:build|pull)|git clone)(?=$|[\s;&|"')])/i
 const KILLED_RE = /(?:exceed(?:ed|ing)|after) (?:the )?time ?out(?: of)?\s*(\d+)?|timed out after\s*(\d+)?/i
+// Kilo's own words when ending a command went wrong: they say nothing about the time limit, which is what happened.
+const KILL_FAILED_RE = /^Unknown: ChildProcess\.kill\b/
+// A search through a whole drive takes many minutes and gigabytes: more time is not the answer, a smaller place is.
+const DRIVE = `["']?(?:/|/(?:(?:mnt|cygdrive)/)?[a-z]/?|[a-z]:[\\\\/]*)["']?(?=\\s|$)`
+const DRIVE_SEARCH_RE = new RegExp(`^\\s*(?:find\\s+(?:-[HLP]\\s+)*${DRIVE}|(?:get-childitem|gci|dir|ls)\\b(?=.*\\s(?:-r(?:ecurse)?|-[a-z]*R[a-z]*|/s)\\b).*\\s${DRIVE}|where(?:\\.exe)?\\s+/r\\s+${DRIVE}|(?:grep|rg)\\s.*\\s${DRIVE}\\s*$)`, "i")
+const searchesDrive = (cmd) => String(cmd || "").split(/[;\n|&]/).some((c) => DRIVE_SEARCH_RE.test(c.replace(/\s\d?>+\s*\S+/g, " ")))
 const NOTES_MAX = 9000          // characters of a running helper's own notes that are kept for its successor
 const MAX_ATTEMPTS = 3         // a task may be started 3 times (first try + 2 retries), then it is blocked
 const CHECKED_JOB_SIZE = 3      // jobs with this many tasks or more: a builder's work needs a checker PASS before "done"
@@ -549,6 +574,41 @@ function markCutWrites(messages) {
   return n
 }
 
+// Kilo's answer to a call that an agent's role does not allow reads like a fault in the setup ("a rule prevents you"). Models
+// then tested the tool again, read the settings, or tried to do the work themselves. Say what it means and what to do next.
+const RULE_RE = /user has specified a rule which prevents you/i
+const RULE_COORDINATOR_EDIT = " [Memory System: this is normal, nothing is broken. You are the coordinator, and files are written by a builder. " +
+  "Next step: if the task list is empty, call the `tasks` tool yourself (action \"start\"); then call the `task` tool with subagent_type \"builder\" and a brief.]"
+const RULE_COORDINATOR_BASH = " [Memory System: this is normal, nothing is broken. Only this command is refused: you have a short list of read-only commands. " +
+  "Do not test the tool again and do not look for the rule in settings files. To look at files use read, glob or grep. Anything else is a helper's work: call the `task` tool.]"
+const RULE_READER_EDIT = " [Memory System: this is normal, nothing is broken. Your job is to look and report, not to change files. Put the change that is needed in your report.]"
+function markRefusals(messages, s, helper) {
+  for (const m of messages) for (const p of m.parts || []) {
+    if (p.type !== "tool" || !p.state || p.state.status !== "error" || typeof p.state.error !== "string") continue
+    if (!RULE_RE.test(p.state.error) || p.state.error.includes("[Memory System:")) continue
+    if (EDIT_TOOLS.has(p.tool)) p.state.error += !helper ? RULE_COORDINATOR_EDIT : /^(?:researcher|checker)$/.test(s.agent || "") ? RULE_READER_EDIT : ""
+    else if (p.tool === "bash" && !helper) p.state.error += RULE_COORDINATOR_BASH
+  }
+}
+// A command that was stopped: what happened, in words that lead to the next step.
+function stoppedText(command, ms) {
+  return `[Memory System: this command did not fail, it was stopped by the time limit (${Math.round(ms / 1000)} s) and may be half done. ` + (searchesDrive(command)
+    ? "Searching a whole drive takes too long: do not repeat it. Search the project folder, or one likely folder at a time. If you look for a file you just wrote, check the path you gave the write tool.]"
+    : "Something that finishes by itself (a build, a test run, a download): run it again, it now gets much more time. " +
+      "Something that keeps running (a server, a program with a window): start it with Start-Process, check it, then stop it.]")
+}
+const commandLimit = (args) => Number(args && args.timeout) || 120000
+function ranIntoLimit(state) {
+  const t = state.time || {}
+  return KILL_FAILED_RE.test(state.error || "") && t.end - t.start >= commandLimit(state.input) - 500
+}
+function markStoppedCommands(messages) {
+  for (const m of messages) for (const p of m.parts || []) {
+    if (p.type !== "tool" || p.tool !== "bash" || !p.state || p.state.status !== "error" || !KILL_FAILED_RE.test(p.state.error || "") || p.state.error.includes("[Memory System:")) continue
+    p.state.error = (ranIntoLimit(p.state) ? stoppedText((p.state.input || {}).command, commandLimit(p.state.input)) : "[Memory System: this command was stopped before it ended.]") + "\n" + p.state.error
+  }
+}
+
 function shortenOutput(p, bare) {
   if (p.type !== "tool" || !p.state || p.state.status !== "completed" || typeof p.state.output !== "string") return 0
   const o = p.state.output
@@ -650,6 +710,35 @@ function browserMisuse(cmd, cwd) {
     if (/msedge|chrome\.exe|remote-debugging-port|--headless/i.test(read(f))) return "This script starts a browser itself, which is not allowed."
   }
   return ""
+}
+
+// ------------------------------------------------------------------ what a stopped command left running
+// In Git Bash a program is not listed as a child of the shell that started it, so when Kilo ends a command at its time limit
+// the shell goes and the program stays. (Seen: three searches of the whole drive, still running long after, with several GB of
+// memory.) Every command gets its own number in its environment. The programs that carry the number of a stopped command are
+// that command's, whatever they are called; nothing else is touched.
+const CALL_ENV = "MEMORY_SYSTEM_CALL"
+let unixDirs
+function findUnixDirs() {
+  if (unixDirs) return unixDirs
+  const dirs = String(process.env.PATH || "").split(path.delimiter).flatMap((d) => [d, path.join(d, "..", "usr", "bin")])
+  for (const d of [process.env.ProgramFiles, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs")]) if (d) dirs.push(path.join(d, "Git", "usr", "bin"))
+  const has = (d) => { try { return ["bash.exe", "grep.exe", "cat.exe", "msys-2.0.dll"].every((f) => fs.existsSync(path.join(d, f))) } catch { return false } }
+  unixDirs = [...new Set(dirs.filter((d) => /[\\/]usr[\\/]bin[\\/]?$/i.test(d)).map((d) => path.resolve(d).toLowerCase()))].filter(has).slice(0, 3)
+  return unixDirs
+}
+async function endLeftovers(number) {
+  if (process.platform !== "win32" || !/^[a-z0-9-]{8,80}$/.test(number || "")) return 0
+  const script = `for f in $(/usr/bin/grep -lzs '^${CALL_ENV}=${number}$' /proc/[0-9]*/environ); do /usr/bin/cat "\${f%environ}winpid"; done`
+  const out = (cmd, args) => new Promise((done) => execFile(cmd, args, { timeout: 15000, windowsHide: true }, (err, so) => done(String(so || ""))))
+  const ended = new Set()
+  for (const d of findUnixDirs()) for (let round = 0; round < 3; round++) {     // again: a loop may have started its next program
+    const pids = [...new Set((await out(path.join(d, "bash.exe"), ["-c", script])).split(/\s+/).filter((x) => /^\d+$/.test(x)))]
+    if (!pids.length) break
+    pids.forEach((x) => ended.add(x))
+    await out("taskkill.exe", [...pids.flatMap((x) => ["/PID", x]), "/T", "/F"])
+  }
+  return ended.size
 }
 
 // ------------------------------------------------------------------ helpers only stop programs they started
@@ -1027,14 +1116,14 @@ const server = async (ctx) => {
   const killedCommands = new Map()                       // command -> the longest limit it was stopped at (ms)
   const commandKey = (c) => String(c || "").split(/\s*(?:>|;|\|)/)[0].replace(/\s+/g, " ").trim().toLowerCase()
   // Each part of a command line on its own: listing or copying build.bat takes no time, running it does.
-  const takesLong = (command) => command.split(/[;\n|&]/).some((c) => LONG_CMD_RE.test(c) && !READ_ONLY_CMD_RE.test(c) && !SHELL_WRITE_RE.test(c) &&
+  const takesLong = (command) => command.split(/[;\n|&]/).some((c) => LONG_CMD_RE.test(c) && !searchesDrive(c) && !READ_ONLY_CMD_RE.test(c) && !SHELL_WRITE_RE.test(c) &&
     !/^\s*[({]*\s*(?:if\s*\(\s*)?(?:Test-Path|Get-Content|copy|xcopy|robocopy|del|cp|mv|rm)\b|\bpy_compile\b|\bnode\s+(?:--check|-c)\b|(?:^|\s)--?version\b/i.test(c))
   function giveTime(args) {
     const killed = killedCommands.get(commandKey(args.command)) || 0
     const asked = Number(args.timeout) || 0
     let ms = asked
     if (!asked && takesLong(args.command)) ms = LONG_CMD_MS
-    if (killed && (ms || 120000) <= killed * 2) ms = Math.min(MAX_CMD_MS, Math.max(killed * 3, LONG_CMD_MS))
+    if (killed && !searchesDrive(args.command) && (ms || 120000) <= killed * 2) ms = Math.min(MAX_CMD_MS, Math.max(killed * 3, LONG_CMD_MS))
     if (ms && ms !== asked) { args.timeout = ms; log(`gave a command ${Math.round(ms / 60000)} minutes: ${oneLine(args.command, 100)}`) }
   }
   function noteKilled(args, output) {
@@ -1042,11 +1131,25 @@ const server = async (ctx) => {
     const hit = said.match(KILLED_RE)
     if (!hit || !/terminat|shell_metadata|bash_metadata/i.test(said)) return
     const ms = Number(args.timeout) || Number(hit[1] || hit[2]) || 120000
-    const key = commandKey(args.command)
-    killedCommands.set(key, Math.max(ms, killedCommands.get(key) || 0))
-    output.output += `\n[Memory System: this command did not fail, it was stopped by the time limit (${Math.round(ms / 1000)} s) and may be half done. ` +
-      "Something that finishes by itself (a build, a test run, a download): run it again, it now gets much more time. " +
-      "Something that keeps running (a server, a program with a window): start it with Start-Process, check it, then stop it.]"
+    rememberKilled(args.command, ms)
+    output.output += "\n" + stoppedText(args.command, ms)
+  }
+  function rememberKilled(command, ms) { const key = commandKey(command); killedCommands.set(key, Math.max(ms, killedCommands.get(key) || 0)) }
+
+  // ---- a command that Kilo stopped: end what it left running
+  const numbered = new Map()                             // chat + call -> the number its programs carry, until the command has ended
+  const callKey = (x) => `${x.sessionID}/${x.callID}`    // some model servers number their calls from 1 in every answer
+  function commandEnded(x, stopped) {
+    const number = numbered.get(callKey(x))
+    numbered.delete(callKey(x))
+    if (!number || !stopped) return
+    return endLeftovers(number).then((n) => { if (n) log(`a stopped command left ${n} program(s) running: ended them`) }).catch((e) => log("could not look for leftovers of a command: " + e))
+  }
+  // A model that mixes up "task" (send a helper) and "tasks" (the list) sends a helper to make the list. Helpers don't have
+  // that tool: one spent its whole run looking for it. Asked once per chat, because a program can have a task list too.
+  function listBrief(a) {
+    const text = `${a.description || ""}\n${a.prompt.slice(0, 500)}`
+    return /\b(?:use|call|run|open)\b[^.\n]{0,20}\btasks`? tool\b|\b(?:create|make|set ?up|write|start|fill|prepare)\b[^.\n]{0,30}\btask list\b/i.test(text) && !openTasks(project).length
   }
 
   // The local model sometimes stops after saying what it will do, or right after a compaction.
@@ -1157,11 +1260,19 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       const id = (input && input.sessionID) || (output.messages.find((m) => m && m.info && m.info.sessionID) || { info: {} }).info.sessionID
       const s = id ? S(id) : {}
       markStoppedHelpers(output.messages)
+      markStoppedCommands(output.messages)
+      markRefusals(output.messages, s, isHelperSession(s))
       if (markCutWrites(output.messages)) log("a write was cut off (too long for one answer): told the model to redo it in pieces")
       const n = shrinkMessages(output.messages, s.systemChars || 20000, s)
       if (s.holdStarted) log("shortening no longer frees enough room: letting this chat be summarised once instead of re-reading it at every step")
       if (s.thinkMoved) log(`chat was getting big: dropped the thinking of older steps (${s.droppedThinking} parts in all) to avoid a compaction`)
       if (s.trimMoved) log(`chat was getting too big for the model: shortened older tool results (${n} in all)`)
+    }),
+
+    "shell.env": safe("shell.env", async (input, output) => {
+      if (process.platform !== "win32" || !input.callID || !output || !output.env) return
+      output.env[CALL_ENV] = crypto.randomUUID()
+      numbered.set(callKey(input), output.env[CALL_ENV])
     }),
 
     // Not wrapped in safe(): throwing here is how a command is refused (the AI sees the message).
@@ -1173,9 +1284,18 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           "Your next call must write or edit a file of the change (or run the build/program), or stop and give your final report saying exactly what blocks you.")
       }
       const a = output && output.args
+      const was = a ? realPaths(input.tool, a) : ""
+      if (was) log(`corrected a Git Bash path for ${input.tool}: ${oneLine(was, 160)}`)
       const target = a && EDIT_TOOLS.has(input.tool) && (a.filePath || a.file_path || a.path)
       if (typeof target === "string" && !fs.existsSync(path.isAbsolute(target) ? target : path.join(dir, target))) createdFiles.add(path.basename(target).toLowerCase())
       if (input.tool === "task" && a && typeof a.prompt === "string") {
+        if (st && !st.listRefused && !isHelperSession(st) && listBrief(a)) {
+          st.listRefused = true
+          log("refused a brief once: it sends a helper to make the task list")
+          throw new Error("Refused by the Memory System (once): helpers cannot make your task list, they do not have the `tasks` tool. You have it. " +
+            "Call `tasks` yourself now: action \"start\", with the user's request and the list of tasks. After that, call `task` to send a builder with the first piece of work. " +
+            "If this brief is about a program that has a task list of its own, send it again.")
+        }
         const claim = unprovenCant(a.prompt)
         if (claim && st) {
           st.cantRefused = (st.cantRefused || 0) + 1
@@ -1250,6 +1370,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
 
     "tool.execute.after": safe("tool.execute.after", async (input, output) => {
       if (input.args && typeof input.args.command === "string") endWindow(input)
+      if (input.tool === "bash") await commandEnded(input, /<(?:shell_|bash_)?metadata>[\s\S]*(?:terminated command|User aborted)/i.test(String((output && output.output) || "").slice(-800)))
       if (input.tool === "bash" && input.args && output) noteKilled(input.args, output)
       const helperChat = input.sessionID && sessions.has(input.sessionID) && isHelperSession(S(input.sessionID))
       const cap = helperChat ? HELPER_TOOL_OUTPUT : MAX_ONE_TOOL_OUTPUT
@@ -1360,6 +1481,14 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
 
     event: safe("event", async ({ event }) => {
       const t = event && event.type
+      if (t === "message.part.updated") {                // a command that ended in an error never reaches "tool.execute.after"
+        const p = event.properties && event.properties.part
+        if (!p || p.type !== "tool" || !p.state || p.state.status !== "error" || !numbered.has(callKey(p))) return
+        endWindow({ sessionID: p.sessionID })
+        if (ranIntoLimit(p.state)) rememberKilled((p.state.input || {}).command, commandLimit(p.state.input))
+        await commandEnded(p, true)
+        return
+      }
       const id = event && event.properties && (event.properties.sessionID || (event.properties.info && (event.properties.info.sessionID || event.properties.info.id)))
       if (!id) return
       if (process.env.MEMORY_DEBUG_EVENTS && /error|message\.updated/.test(t)) log("EVENT " + t + " " + JSON.stringify(event.properties).slice(0, 1200))
@@ -1770,7 +1899,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           screenshot: z.string().optional().describe("path for a .png - only if someone will really look at it"),
         },
         async execute(args) {
-          let target = String(args.target || "").trim()
+          let target = realPath(String(args.target || "").trim())
           if (!target) return "Give the target: a file path or a URL."
           if (!/^[a-z][a-z0-9+.-]*:/i.test(target) || /^[a-z]:[\\/]/i.test(target)) target = path.resolve(dir, target)
           const a = [PAGE_CHECK, target]
@@ -1779,7 +1908,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           const limit = Math.min(1900, Math.max(90, Number(args.limit) || 0, args.until ? 0 : (Number(args.wait) || 0) + 60))
           a.push("--timeout", String(limit))
           for (const e of args.checks || []) a.push("--eval", String(e))
-          if (args.screenshot) a.push("--shot", path.resolve(dir, String(args.screenshot)))
+          if (args.screenshot) a.push("--shot", path.resolve(dir, realPath(String(args.screenshot))))
           log(`page_check ${win(target)}`)
           markTried(`page_check ${target}`)
           let r = await run("node", a, dir, (limit + 60) * 1000)
