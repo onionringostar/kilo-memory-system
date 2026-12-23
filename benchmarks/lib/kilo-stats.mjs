@@ -1,14 +1,14 @@
 // Reads one benchmark run's chats from Kilo's own history (kilo.db), read only.
-// Shared by bench.mjs (sheetcalc) and blitzkrieg/blitz.mjs.
+// Shared by bench.mjs (sheetcalc), blitzkrieg/blitz.mjs and suite/run.mjs (which has its own kilo.db per test).
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 
-export const KILO_DB = process.env.KILO_DB || path.join(os.homedir(), ".local", "share", "kilo", "kilo.db")
+export const DEFAULT_DB = process.env.KILO_DB || path.join(os.homedir(), ".local", "share", "kilo", "kilo.db")
 const norm = p => (/^[a-z]:[\\/]/i.test(p) ? p : path.resolve(p)).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
 
-export function kiloStats(dir) {
+export function kiloStats(dir, KILO_DB = DEFAULT_DB) {
   let db
   try {
     const { DatabaseSync } = sqliteModule()

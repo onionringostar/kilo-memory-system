@@ -1,0 +1,6 @@
+# week 12
+anna berg, 9:00, 17:30, 21.50
+tom  o'neil, 22:15, 6:00, 24
+anna berg, 8:45, 12:00, 21.50
+zoë, 10:00, 11:15, 19.99   # only today
+anna berg, 9:00, 25:00, 21.50

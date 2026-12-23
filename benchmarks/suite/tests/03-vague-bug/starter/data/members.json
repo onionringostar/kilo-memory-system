@@ -1,0 +1,7 @@
+[
+  { "id": 1, "name": "Ada Brandt", "joined": "2024-11-12", "plan": "monthly" },
+  { "id": 2, "name": "Bo Lind", "joined": "2024-10-05", "plan": "quarterly" },
+  { "id": 3, "name": "Cleo Marsh", "joined": "2024-12-31", "plan": "monthly" },
+  { "id": 4, "name": "Dov Katz", "joined": "2024-02-29", "plan": "yearly" },
+  { "id": 5, "name": "Eli Novak", "joined": "2024-11-30", "plan": "quarterly" }
+]

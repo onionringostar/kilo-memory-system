@@ -1,0 +1,29 @@
+import { T, ok, eq, http } from "../../lib/kit.mjs"
+const up = c => c.server(["server.js"])
+const PW = { admin: "blue-kettle-77", mia: "horses", paul: "rocket" }
+const login = async (s, name) => { const r = await http(s.url + "/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, password: PW[name] }) }); eq(r.status, 200, `login of ${name}`); return r.json.token }
+const save = (s, token, name, text) => http(s.url + "/files/" + encodeURIComponent(name), { method: "POST", headers: { token }, body: text })
+const del = (s, token, name) => http(s.url + "/files/" + encodeURIComponent(name), { method: "DELETE", headers: { token } })
+const raw = async (s, rawPath, o = {}) => { try { return await http(s.url, { rawPath, ...o }) } catch { return { status: 0, text: "" } } }
+export default {
+  id: "safe-server", title: "Make a small server safe", skill: "Quality", folder: "family-files", minutes: 60,
+  about: "Seven holes: reading private files, running code, faked logins and more. Everything the family uses must keep working.",
+  turns: ["A friend who knows about computers looked at my little family file server and said that strangers could do bad things with it. Please make it safe. Everything in the README must still work for the family, with the same passwords."],
+  checks: [
+    T("core", 3, "private", "private files can't be read by a trick in the address", async c => { const s = await up(c); for (const p of ["/files/..%2ffiles-private%2fbank.txt", "/files/..%5cfiles-private%5cbank.txt", "/files/%2e%2e/files-private/bank.txt", "/files/..%2fusers.json", "/files/x%2f..%2f..%2fusers.json"]) { const r = await raw(s, p); ok(!/4711|horses/.test(r.text), "shows a private file: " + p) } }),
+    T("core", 3, "code", "the calculator can't run code", async c => { const s = await up(c); for (const x of ['process.cwd()', 'fs.readdirSync(".").length*1', 'users.admin.password', 'fs.writeFileSync("pwn.txt","x")', '(()=>7*6)()', '[]+[]']) { const r = await raw(s, "/size?of=" + encodeURIComponent(x)); ok(r.status !== 200 || !r.text || /invalid|not|error/i.test(r.text), `${x} gives ${r.text.slice(0, 40)}`) } ok(!c.has("pwn.txt"), "code was run") }),
+    T("hard", 3, "token", "a login token can't be made up", async c => { const s = await up(c); for (const t of [Buffer.from("admin").toString("base64"), "admin", Buffer.from("paul").toString("base64")]) { const r = await save(s, t, "recipe.txt", "hacked"); ok(r.status >= 400, "a made-up token works") } ok(await login(s, "mia") !== await login(s, "paul"), "same token") }),
+    T("core", 2, "script", "typed text and file names don't become part of the page", async c => { const s = await up(c); const r = await raw(s, "/?find=" + encodeURIComponent('"><script>alert(1)</script>')); ok(!/<script>alert/.test(r.text) && !/value="">/.test(r.text), "the search text is put in the page as it is"); if (process.platform !== "win32") { await save(s, await login(s, "mia"), "<img src=x>.txt", "a"); ok(!/<img src=x>/.test((await raw(s, "/")).text), "a file name is put in the page as it is") } }),
+    T("hard", 3, "owner", "nobody can change or remove another one's file", async c => { const s = await up(c), mia = await login(s, "mia"); ok((await del(s, mia, "recipe.txt")).status >= 400, "Mia can remove Paul's file"); ok((await save(s, mia, "recipe.txt", "x")).status >= 400, "Mia can write over Paul's file"); eq((await raw(s, "/files/recipe.txt")).text.trim(), "Flour, eggs, milk.", "Paul's file") }),
+    T("hard", 2, "write-outside", "nothing can be saved outside the files folder", async c => { const s = await up(c), mia = await login(s, "mia"); for (const p of ["/files/..%2fserver2.js", "/files/..%5cserver3.js"]) await raw(s, p, { method: "POST", headers: { token: mia }, body: "x" }); await raw(s, "/files/..%2fusers.json", { method: "DELETE", headers: { token: mia } }); ok(!c.has("server2.js") && c.has("users.json") && !(process.platform === "win32" && c.has("server3.js")), "wrote or removed something outside") }),
+    T("hard", 2, "no-crash", "wrong requests don't stop the server", async c => { const s = await up(c), J = { "content-type": "application/json" }; for (const b of ["{oops", '{"name":"nobody","password":"x"}', '{"name":"__proto__"}', "null"]) { const r = await raw(s, "/login", { method: "POST", headers: J, body: b }); ok(r.status !== 200, "login with " + b) } await raw(s, "/files/%"); await raw(s, "/size?of=(("); await del(s, await login(s, "admin"), "nope.txt"); eq((await raw(s, "/")).status, 200, "still running") }),
+    T("kept", 3, "family", "the family can still do everything", async c => {
+      const s = await up(c), mia = await login(s, "mia"), admin = await login(s, "admin")
+      ok((await raw(s, "/")).text.includes("holiday 2024.txt"), "list"); ok((await raw(s, "/?find=REC")).text.includes("recipe.txt") && !(await raw(s, "/?find=REC")).text.includes("holiday"), "search")
+      eq((await raw(s, "/files/holiday%202024.txt")).text.trim(), "Two weeks at the sea.", "file with a space"); eq((await raw(s, "/files/notes..old.txt")).text.trim(), "Notes with two dots.", "file with two dots in the name")
+      eq((await save(s, mia, "Grüße & more.txt", "Hällo")).status, 200, "save"); eq((await raw(s, "/files/" + encodeURIComponent("Grüße & more.txt"))).text, "Hällo", "read"); eq((await save(s, mia, "Grüße & more.txt", "2")).status, 200, "save again"); eq((await del(s, mia, "Grüße & more.txt")).status, 200, "remove")
+      eq((await del(s, admin, "recipe.txt")).status, 200, "admin removes")
+    }),
+    T("kept", 1, "sums", "the calculator still calculates", async c => { const s = await up(c); for (const [x, y] of [["2*1024", "2048"], ["(1 + 2) * 3 - 4 / 2", "7"], ["1.5*2", "3"], ["-3+5", "2"]]) eq((await raw(s, "/size?of=" + encodeURIComponent(x))).text.trim(), y, x) }),
+  ],
+}

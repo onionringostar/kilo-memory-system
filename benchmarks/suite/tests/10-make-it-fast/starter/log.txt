@@ -1,0 +1,10 @@
+09:00:01 anna /home
+09:00:04 bob /home/
+09:00:09 anna /Prices
+09:00:12 anna /prices
+09:01:00 carl /home
+09:01:30 bob /contact
+broken line
+09:02:11 carl /contact/
+09:02:15 bob /Contact
+09:03:00 anna /home

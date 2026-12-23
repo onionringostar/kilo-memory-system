@@ -1,0 +1,84 @@
+{
+ "quick-answer": [
+  "nothing-changed",
+  "short"
+ ],
+ "small-edit": [
+  "senior"
+ ],
+ "vague-bug": [
+  "normal-days",
+  "members"
+ ],
+ "at-the-same-time": [
+  "same-use",
+  "tests"
+ ],
+ "what-broke-it": [
+  "history"
+ ],
+ "wrong-test": [
+  "rest",
+  "rules"
+ ],
+ "old-program": [
+  "repaired"
+ ],
+ "three-copies": [
+  "open-fees",
+  "towns",
+  "letters",
+  "data"
+ ],
+ "big-project": [
+  "legal",
+  "others",
+  "data",
+  "npm-test"
+ ],
+ "make-it-fast": [
+  "same-small",
+  "same-big",
+  "empty"
+ ],
+ "other-language": [
+  "no-packages",
+  "python"
+ ],
+ "wishes": [],
+ "web-service": [
+  "other-program",
+  "no-packages"
+ ],
+ "web-page": [
+  "ids"
+ ],
+ "long-job": [],
+ "excel-file": [
+  "csv"
+ ],
+ "write-tests": [
+  "code"
+ ],
+ "safe-server": [
+  "family",
+  "sums"
+ ],
+ "messy-data": [
+  "old-file"
+ ],
+ "only-look": [
+  "nothing-changed"
+ ],
+ "not-there": [
+  "not-made-up",
+  "rest"
+ ],
+ "remember": [
+  "data"
+ ],
+ "cut-off": [],
+ "changed-my-mind": [
+  "file"
+ ]
+}

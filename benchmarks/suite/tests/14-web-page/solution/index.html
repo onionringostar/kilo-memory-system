@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Party costs</title>
+<style>
+  body { font-family: sans-serif; margin: 20px; max-width: 760px; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; }
+  #what { flex: 1 1 200px; min-width: 0; padding: 8px; }
+  #price { flex: 1 1 80px; min-width: 0; padding: 8px; }
+  #add { width: 140px; padding: 8px; }
+  li { display: flex; gap: 12px; padding: 6px 0; }
+  li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #total { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Party costs</h1>
+<form>
+  <input id="what" placeholder="What did you buy?">
+  <input id="price" placeholder="Price">
+  <button id="add" type="submit">Add</button>
+</form>
+<p id="message"></p>
+<ul id="list"></ul>
+<p>Total: <span id="total">0.00</span></p>
+<script src="party.js"></script>
+</body>
+</html>

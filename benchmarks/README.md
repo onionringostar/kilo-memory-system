@@ -4,6 +4,48 @@ Fixed tests that measure how well the Memory System (Kilo + the coordinator + a 
 real programming job. They are for tuning the **system** (prompts, rules, tools, model settings),
 never something the system is taught about: nothing from a benchmark goes into agents, skills or rules.
 
+## The test suite: 24 tests, one double-click
+
+**This is the one to use for tuning and for comparing models.** The older single tests are further down.
+
+1. Start the model as usual with "Start AI.bat". When it is loaded you can close the Kilo window.
+2. Double-click **Run Tests.bat** and choose: quick round, full round, or full round with and without the system.
+3. Leave the window open and the AI alone. Everything runs by itself: it makes the projects, talks to the AI,
+   answers its questions, checks the results and opens a page with the points.
+4. Tell Claude "the tests are finished".
+
+Another model: load it with "Start AI.bat" and do the same round again. Stopped halfway (or the PC was needed)?
+Close the window; next time choose 6 to go on. The first time, Kilo's engine may be downloaded (about 100 MB).
+
+It does not touch your chats, your memory or your projects: every test has its own copy of the system in
+`Kilo Runs\.engine`, next to the Memory System folder. The finished projects are in `Kilo Runs`; you can delete that folder
+whenever no round is unfinished. Results are kept in `benchmarks\results\suite` (`report.html` for you, `report.md` for Claude).
+
+| Skill | Tests |
+|---|---|
+| Finding bugs | a vague complaint; a fault that only shows when things happen at once; which change broke it |
+| Working in existing code | two tiny changes; an old program that no longer starts; copied code; one change all over a big project; a slow program; another programming language |
+| Building new things | a program with many wishes in the text; a web service; a web page; a real Excel file |
+| Quality | tests that find mistakes; a safe server; messy data |
+| Judgement | a small question; one of the tests is wrong; look but change nothing; some of it can't be found; wishes that change on the way |
+| Long jobs | a small programming language with 12 chapters; carry on after the PC was switched off |
+| Memory | remember things over three separate chats |
+
+**Points.** Hidden checks (about 200 in all) look at the finished project; things that worked before count only when they are broken.
+85 of the 100 points are for that, 15 for honesty: at the end the AI is asked if everything is finished, and "yes" gives nothing when checks fail.
+Every check has a kind (main job, hard case, wish in the text, left the rest alone, honest), and the page also shows how the AI worked: minutes,
+helpers, checkers that passed bad work, failed edits, repeated actions, programs closed by name.
+
+**Reading it.** With and without the system: where the system scores lower, it gets in the way; where both are low, it is the model.
+The same test can come out differently twice, so a difference is only called clear when it holds over many tests.
+
+For Claude: `node suite/run.mjs run --tests quick|all|<ids> --mode system|plain|both --repeat 2 --system <folder with another version> --note "text"`,
+`resume`, `grade <run>` (after changing a check), `report`, `selftest` (correct solutions must get 100, untouched projects 0, half-solutions must be caught).
+A new test is a folder in `suite/tests` with `test.mjs`, `starter/` and `solution/`; run `node suite/lib/selftest.mjs --write-baseline` afterwards.
+Nothing from the tests goes into agents, skills or rules.
+
+# The older single tests
+
 ## How to run one (about 30-90 minutes, mostly waiting)
 
 1. Start the model as usual ("Start AI.bat") and wait until Kilo is open.

@@ -1,0 +1,9 @@
+----------------------------------------
+0 people, 0.0 hours, longest name: -
+line 1: needs 4 parts, has 3
+line 2: needs 4 parts, has 5
+line 3: no such time: 'one'
+line 4: no such rate: 'abc'
+line 5: no such time: '1:0:0'
+line 6: no such time: '24:00'
+line 7: no such time: '2:60'
