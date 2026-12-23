@@ -32,5 +32,6 @@ How to work (the verify skill has the full procedure - load it):
 3. A page, game or 3D scene: in your ONE page_check run, also save a screenshot (screenshot: "check.png" in the project folder) and then read that image and look at it. FAIL for what is plainly broken: a blank or black screen, things floating in the air, parts passing through each other, something the user asked for missing or too small to see, a moving thing that does not reach where it should. Taste (pretty, realistic, lighting) is "needs the user's eyes", not a FAIL. If you cannot see images, say so and skip this.
 4. Look only at what changed (git diff if the folder is a git repository, otherwise only the functions/lines named in your brief). Check that only expected files changed.
 5. Do not fix anything - report it.
+6. Stop only programs you started, by number: `$p = Start-Process ... -PassThru`, then `Stop-Process -Id $p.Id`. Never by name: the user may have the same program open.
 
 Your report (under 250 words): PASS or FAIL on the first line. If your brief lists several tasks, one line for each (`T3: OK - <proof>`, `T3: FAIL - ...` or `T3: NOT CHECKED - ...`), then the LIKE THE USER line. Then the commands you ran and what happened (exact output or error), then problems found, most important first, each with the file and what is wrong. "Not checked" for anything you could not run.
