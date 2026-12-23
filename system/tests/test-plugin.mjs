@@ -720,6 +720,97 @@ if (process.platform === "win32") {
   } finally { for (const c of users) c.kill(); try { if (mine) process.kill(mine) } catch {} }
 } else console.log("  (skipped: needs Windows)")
 
+console.log("Git Bash paths, stopped commands, refused calls")
+{
+  const before = async (tool, args) => { await h["tool.execute.before"]({ sessionID: "s1", tool, callID: "p1" }, { args }); return args }
+  if (process.platform === "win32") {
+    const drive = PROJ[0].toUpperCase(), rest = fwd(PROJ).slice(2), unix = `/${drive.toLowerCase()}${rest}/a b.txt`, real = `${drive}:${rest}/a b.txt`
+    ok((await before("write", { filePath: unix, content: "x" })).filePath === real && (await before("read", { filePath: unix.replace(/^\/./, (x) => x.toUpperCase()) })).filePath === real, "/f/... becomes F:/... for the file tools")
+    ok((await before("edit", { filePath: "/mnt" + unix })).filePath === real && (await before("grep", { pattern: "/c/x", path: "/" + real })).path === real, "...also as /mnt/f/... and /F:/...")
+    ok((await before("grep", { pattern: "/c/x", path: "src" })).pattern === "/c/x" && (await before("glob", { pattern: unix })).pattern === real, "...a search text is left alone, a file pattern is not")
+    ok((await before("write", { filePath: "/tmp/x.txt" })).filePath === fwd(os.tmpdir()) + "/x.txt" && (await before("bash", { command: "ls /c/x", workdir: `/${drive.toLowerCase()}/` })).workdir === drive + ":/", "/tmp is the temp folder, and a command's work folder is corrected too")
+    ok((await before("apply_patch", { patchText: `*** Begin Patch\n*** Add File: ${unix}\n+/c/x\n*** End Patch` })).patchText === `*** Begin Patch\n*** Add File: ${real}\n+/c/x\n*** End Patch`, "a patch gets its file names corrected, not its text")
+    const same = ["src/a.txt", "F:\\x\\a.txt", "/home/me/a.txt", "/data/a.txt", "\\\\server\\x"]
+    ok((await Promise.all(same.map((x) => before("read", { filePath: x })))).every((a, i) => a.filePath === same[i]), "other paths stay as they are")
+
+    const bash = ["C:/Program Files/Git/usr/bin/bash.exe", `${process.env.LOCALAPPDATA}/Programs/Git/usr/bin/bash.exe`].find((x) => fs.existsSync(x))
+    if (bash) {
+      const { spawn } = await import("node:child_process")
+      const start = async (callID, own) => { const o = { env: {} }; if (own) await h["shell.env"]({ sessionID: "s1", callID, cwd: PROJ }, o); return spawn(bash, ["-c", "/usr/bin/sleep 60"], { env: { ...process.env, ...o.env }, stdio: "ignore" }) }
+      const gone = (c) => c.exitCode !== null || c.signalCode !== null
+      const kids = [await start("k1", true), await start("k2", true), await start("k3", true), await start("k4", false)]
+      try {
+        await wait(1200)
+        const state = { status: "error", error: "Unknown: ChildProcess.kill (sleep 60 )", input: { command: "sleep 60" }, time: { start: 1000, end: 121500 } }
+        await h.event({ event: { type: "message.part.updated", properties: { part: { type: "tool", tool: "bash", callID: "k1", sessionID: "s1", state } } } })
+        await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", callID: "k2", args: { command: "x" } }, { output: "started" })
+        await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", callID: "k3", args: { command: "y" } }, { output: "a\n<shell_metadata>\nshell tool terminated command after exceeding timeout 120000 ms.\n</shell_metadata>" })
+        await wait(500)
+        ok(gone(kids[0]) && gone(kids[2]), "what a stopped command left running is ended")
+        ok(!gone(kids[1]) && !gone(kids[3]), "...a command that ended normally keeps its background program, and other programs are not touched")
+        const again = { command: "sleep 60" }; await before("bash", again)
+        ok(again.timeout === 1800000, "...and the stopped command gets more time when it is run again")
+      } finally { for (const c of kids) c.kill() }
+    } else console.log("  (skipped: no Git Bash)")
+  } else ok((await before("write", { filePath: "/f/x.txt" })).filePath === "/f/x.txt", "outside Windows /f/... is a real folder")
+
+  const show = async (sid, tool, error, extra = {}) => {
+    const m = [{ info: { role: "assistant", id: "m1", sessionID: sid }, parts: [{ type: "tool", tool, callID: "c1", state: { status: "error", input: {}, time: { start: 0, end: 200 }, error, ...extra } }] }]
+    await h["experimental.chat.messages.transform"]({}, { messages: m }); await h["experimental.chat.messages.transform"]({}, { messages: m }); return m[0].parts[0].state.error
+  }
+  const RULE = 'The user has specified a rule which prevents you from using this specific tool call. {"permission":"edit","action":"deny"}'
+  const w = await show("s1", "write", RULE), b = await show("s1", "bash", RULE)
+  ok(/files are written by a builder/.test(w) && w.split("[Memory System").length === 2 && /Only this command is refused/.test(b), "a call the coordinator may not make says so, once, with the next step")
+  sessions.rc = { parentID: "s1" }; await say("rc", "checker", "check it"); sessions.rb = { parentID: "s1" }; await say("rb", "builder", "build it")
+  ok(/look and report/.test(await show("rc", "edit", RULE)) && await show("rb", "edit", RULE) === RULE, "...a checker is told to report the change, a builder without edit tool stays a setup fault")
+  const kill = "Unknown: ChildProcess.kill (x )", time = { start: 0, end: 121000 }
+  ok(/time limit \(120 s\)[^]*much more time/.test(await show("s1", "bash", kill, { input: { command: "npm test" }, time })) && /stopped before it ended/.test(await show("s1", "bash", kill)), "Kilo's \"ChildProcess.kill\" is explained")
+  const drives = ["find / -name x.js -not -path '/proc/*' 2>/dev/null", "ls -la; find /c -name x", "Get-ChildItem C:\\ -Recurse -Filter x.js", "Get-ChildItem -Path F:\\ -Filter build.ps1 -Recurse", "dir /s C:\\", "where.exe /r C:\\ cl.exe", "grep -r foo /"]
+  const narrow = ["find . -name x", "find /c/work -name x", "Get-ChildItem C:\\ ", "Get-ChildItem C:\\work -Recurse", "where.exe /r F:\\Tools cl.exe", "npm test", "grep -r / src"]
+  const told = async (command) => /Searching a whole drive/.test(await show("s1", "bash", kill, { input: { command }, time }))
+  const hits = [], misses = []
+  for (const c of drives) if (!await told(c)) misses.push(c)
+  for (const c of narrow) if (await told(c)) hits.push(c)
+  ok(!hits.length && !misses.length, "a search of a whole drive is told apart from one in a folder" + (hits.length + misses.length ? `: ${hits} | ${misses}` : ""))
+  const o = { output: "<shell_metadata>\nshell tool terminated command after exceeding timeout 120000 ms.\n</shell_metadata>" }
+  await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: { command: drives[0] } }, o)
+  ok(/smaller|one likely folder/.test(o.output) && (await before("bash", { command: drives[0] })).timeout === undefined && (await before("bash", { command: "find / -name build.sh" })).timeout === undefined, "...and gets no extra time when it is repeated")
+}
+
+console.log("A helper sent to make the task list")
+{
+  const dir2 = path.join(tmp, "proj", "list-app"); fs.mkdirSync(dir2, { recursive: true })
+  const k = await plugin.server({ ...ctx, directory: dir2 })
+  await k["chat.message"]({ sessionID: "lst", agent: "code" }, { parts: [{ type: "text", text: "make a tool" }] })
+  const send = async (description, prompt) => { try { await k["tool.execute.before"]({ sessionID: "lst", tool: "task" }, { args: { subagent_type: "builder", description, prompt } }); return "" } catch (e) { return e.message } }
+  const brief = ["Plan wordcount project tasks", "Create the project task list for the wordcount project. Then update each task to status doing."]
+  ok(await send("Build it", "TASK T1: write wordcount.js. DONE MEANS: it prints the number of tasks.") === "", "an ordinary brief goes out")
+  ok(/Call `tasks` yourself/.test(await send(...brief)), "a brief that only asks for the task list is sent back with the next step")
+  ok(await send(...brief) === "", "...once: a program may have a task list of its own")
+}
+
+if (process.platform === "win32") {
+  console.log("Start AI's tool check")
+  const http = await import("node:http"), { spawn } = await import("node:child_process")
+  const src = read(SRC + "/start-ai.ps1").match(/function Test-ToolUse[\s\S]*?\n\}/)[0]
+  const file = path.join(tmp, "tooltest.ps1")
+  fs.writeFileSync(file, `param($port)\nfunction Say($t, $c) { Write-Output $t }\n${src}\n$m = '{"thinking_budget":2048,"sampling":{"_note":"x","temperature":0.6,"top_k":20}}' | ConvertFrom-Json\nTest-ToolUse "http://127.0.0.1:$port" "m" @{} $m\n`)
+  const check = async (answers) => {
+    const asked = []
+    const srv = http.createServer((q, r) => { let x = ""; q.on("data", (c) => x += c).on("end", () => { asked.push(JSON.parse(x)); const a = answers[Math.min(asked.length, answers.length) - 1]
+      r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ choices: [{ finish_reason: a === "cut" ? "length" : "stop", message: a === "tool" ? { tool_calls: [{ function: { name: "get_time", arguments: "{}" } }] } : { content: "It is noon." } }] })) }) })
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r))
+    const p = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file, String(srv.address().port)]); let out = ""
+    p.stdout.on("data", (d) => out += d); await new Promise((r) => p.on("close", r)); srv.close()
+    return { out, asked }
+  }
+  const good = await check(["tool"]), late = await check(["text", "tool"]), bad = await check(["text"]), cut = await check(["cut"])
+  const q = good.asked[0]
+  ok(/Tools: OK/.test(good.out) && good.asked.length === 1 && !q.chat_template_kwargs && !q.reasoning_effort && q.max_tokens === 3072 && q.temperature === 0.6 && q.top_k === 20 && !("_note" in q), "the model is asked like Kilo asks it: thinking on, its own settings, room to think")
+  ok(/Tools: OK/.test(late.out) && /WARNING/.test(bad.out) && bad.asked.length === 2, "one miss is tried again, two misses are a warning")
+  ok(!/WARNING|Tools: OK/.test(cut.out) && /not clear/.test(cut.out), "thinking that ran out of room is no warning")
+}
+
 console.log("Moved project folders")
 {
   const reg = `${HOME}/memory/projects/_folders.json`, folders = () => JSON.parse(read(reg))
