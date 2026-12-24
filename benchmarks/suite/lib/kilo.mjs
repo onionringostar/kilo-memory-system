@@ -180,7 +180,10 @@ export function staysInside(cmd, project, temp) {
   if (temp) cmd = cmd.replace(/\$env:(TEMP|TMP)\b/gi, () => temp)
   if (/^\s*format\b|git\s+push|\$env:|\$HOME|%\w+%|~|\.\.|\$\(|`/i.test(cmd)) return false
   const roots = [project, temp].filter(Boolean).map(d => fwd(path.resolve(d)).toLowerCase())
-  const full = [...cmd.matchAll(/["']?((?:[a-z]:|\\\\|(?<![\w.*\-:])\/(?=\w{2}))[^"'|;&]*)/gi)].flatMap(m => m[1].split(/[\s,]+(?=[a-z]:|\\\\|\/\w{2})/i)).map(p => fwd(p.trim()).toLowerCase().replace(/\/+$/, ""))
-  if (full.some(p => !roots.some(r => p.startsWith(r + "/")))) return false
+  for (const part of cmd.split(/;|&&|\|\||\n/)) {   // looking at the folder itself is fine, deleting it is not
+    const deletes = /(^|[\s|(&{])(rm|rmdir|del|erase|rd|ri|Remove-Item)\s|\.Delete\(/i.test(part)
+    const full = [...part.matchAll(/["']?((?:[a-z]:|\\\\|(?<![\w.*\-:])\/(?=\w{2}))[^"'|;&]*)/gi)].flatMap(m => m[1].split(/[\s,]+(?=[a-z]:|\\\\|\/\w{2})/i)).map(p => fwd(p.trim()).toLowerCase().replace(/\/+$/, ""))
+    if (full.some(p => !roots.some(r => p.startsWith(r + "/") || !deletes && p === r))) return false
+  }
   return !/(^|\s)(\*|\.|\.[\\/]\*?|\/|\\)(\s|$)/.test(cmd.replace(/^\s*\S+/, ""))
 }
