@@ -15,6 +15,7 @@ function done(ok, msg) {
   said = true
   fs.writeSync(1, "\n@@" + JSON.stringify({ id, ok, msg: msg ? String(msg).replace(/\s+/g, " ").slice(0, 300) : "" }) + "\n")
   try { c?.close() } catch {}
+  try { process.chdir(path.dirname(work)) } catch {}   // Windows does not delete the folder a program is in
   try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }) } catch {}
   process.exit(0)
 }
