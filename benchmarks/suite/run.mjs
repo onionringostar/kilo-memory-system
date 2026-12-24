@@ -2,6 +2,7 @@
 // The test suite. "Run Tests.bat" starts it with a small menu; everything after that runs by itself.
 //   node run.mjs                                    menu (pick a model and a round; loads and closes the model itself)
 //   node run.mjs run --tests quick|all|a,b [--mode system|plain|both] [--repeat 2] [--system <folder>] [--note "text"]
+//   node run.mjs then <model> <1-3> <1-3>          when the running round has finished, run another one
 //   node run.mjs resume                             go on with a run that was stopped
 //   node run.mjs grade <run folder name>            grade again (after a change in the checks)
 //   node run.mjs report                             make the comparison page again
@@ -41,6 +42,7 @@ const [cmd = "menu", ...args] = process.argv.slice(2)
 const opt = name => { const i = args.indexOf("--" + name); return i < 0 ? undefined : args[i + 1] }
 try {
   if (cmd === "menu") await menu()
+  else if (cmd === "then") await then(args[0], Number(args[1]), Number(args[2]))
   else if (cmd === "run") await startRun({ tests: opt("tests") || "quick", mode: opt("mode") || "system", repeat: Number(opt("repeat") || 1), system: opt("system"), note: opt("note") })
   else if (cmd === "resume") await resume()
   else if (cmd === "grade") await gradeAgain(args[0])
@@ -53,14 +55,35 @@ function unfinished() {
   if (!fs.existsSync(RESULTS)) return null
   return fs.readdirSync(RESULTS).sort().reverse().map(n => json(path.join(RESULTS, n, "run.json"))).find(r => r && !r.closed && r.jobs.some(j => !j.done)) || null
 }
+function rounds(tests) {
+  return [
+  { name: "Quick", mode: "system", list: tests.filter(t => t.quick) },
+  { name: "Full", mode: "system", list: tests },
+  { name: "Full without the Memory System", mode: "plain", list: tests },
+  ]
+}
+// Waits for a round that is running now to finish, then runs another round with the same model.
+// Starts nothing if the first one was paused or stopped before all its tests were done.
+async function then(key, first, next) {
+  const tests = await loadTests(), ROUNDS = rounds(tests), m = myModels(ROOT).find(x => x.key === key), a = ROUNDS[first - 1], b = ROUNDS[next - 1]
+  if (!m || !a || !b) throw new Error("usage: node run.mjs then <model name in models.json> <round 1-3 to wait for> <round 1-3 to run then>")
+  const free = async () => { try { await (await onlyOne())(); return true } catch { return false } }
+  say(`\n  Waiting for the running tests to finish. Then: ${m.label}, ${b.name}.\n  Leave this window open. To cancel, just close it.\n`)
+  while (!await free()) await sleep(Number(process.env.SUITE_WAIT_SECONDS || 30) * 1000)
+  const system = systemVersion(path.join(ROOT, "system"))
+  const left = a.list.filter(t => !tested(RESULTS, m.label, a.mode, system).has(t.id) && !skipped(t.id, m.label))
+  if (left.length) { say(`  ${m.label}, ${a.name}: ${left.length} tests are not done (paused or stopped), so nothing was started.`); process.exitCode = 2; return }
+  const done = tested(RESULTS, m.label, b.mode, system), todo = b.list.filter(t => !done.has(t.id))
+  if (todo.length) await menuRound(m, b, todo)
+  else say("  That round is done already.")
+}
+function skipped(test, label) {
+  return (fs.existsSync(RESULTS) ? fs.readdirSync(RESULTS) : []).some(id => { const run = json(path.join(RESULTS, id, "run.json")); return run?.model?.name === label && run.jobs.some(j => j.test === test && j.done === "skipped") })
+}
 async function menu() {
   const tests = await loadTests()
   const ask = async q => { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(q)).trim().toLowerCase() } finally { rl.close() } }
-  const ROUNDS = [
-    { name: "Quick", mode: "system", list: tests.filter(t => t.quick) },
-    { name: "Full", mode: "system", list: tests },
-    { name: "Full without the Memory System", mode: "plain", list: tests },
-  ]
+  const ROUNDS = rounds(tests)
   for (;;) {
     const models = myModels(ROOT), system = systemVersion(path.join(ROOT, "system"))
     const look = (m, round) => { const done = tested(RESULTS, m.label, round.mode, system), have = round.list.filter(t => done.has(t.id)); return { done, have, left: round.list.filter(t => !done.has(t.id)) } }
