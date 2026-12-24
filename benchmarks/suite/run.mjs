@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The test suite. "Run Tests.bat" starts it with a small menu; everything after that runs by itself.
-//   node run.mjs                                    menu
+//   node run.mjs                                    menu (pick a model and a round; loads and closes the model itself)
 //   node run.mjs run --tests quick|all|a,b [--mode system|plain|both] [--repeat 2] [--system <folder>] [--note "text"]
 //   node run.mjs resume                             go on with a run that was stopped
 //   node run.mjs grade <run folder name>            grade again (after a change in the checks)
@@ -18,6 +18,7 @@ import { findKilo, Kilo, liveModel, makeHome, modelAnswers, systemVersion } from
 import { behaviour } from "./lib/behaviour.mjs"
 import { makeReport } from "./lib/report.mjs"
 import { selftest } from "./lib/selftest.mjs"
+import { loadModel, myModels, onlyOne, pauseKeys, tested } from "./lib/menu.mjs"
 import { kiloStats } from "../lib/kilo-stats.mjs"
 
 const SUITE = path.dirname(fileURLToPath(import.meta.url)), BENCH = path.dirname(SUITE), ROOT = path.dirname(BENCH)
@@ -53,36 +54,68 @@ function unfinished() {
   return fs.readdirSync(RESULTS).sort().reverse().map(n => json(path.join(RESULTS, n, "run.json"))).find(r => r && !r.closed && r.jobs.some(j => !j.done)) || null
 }
 async function menu() {
-  const tests = await loadTests(), open = unfinished(), quick = tests.filter(t => t.quick).length
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-  console.log(`\n  KILO TESTS\n
-  The model must be loaded (Start AI.bat). You can close the Kilo window; don't use the AI for
-  something else while the tests run. You can stop at any time by closing this window: the next
-  time you can go on where it stopped.\n
-   1  Quick round   ${quick} tests
-   2  Full round    all ${tests.length} tests (best overnight)
-   3  Full round, and all of it again WITHOUT the Memory System, with the same model
-      (shows what comes from the system and what from the model; takes twice as long)
-   4  One test      choose from the list
-   5  Show the results so far${open ? `\n   6  GO ON with the round of ${open.started.slice(0, 10)} (${open.jobs.filter(j => !j.done).length} tests left)` : ""}\n`)
-  const pick = (await rl.question("  Type a number and press Enter: ")).trim()
-  let one
-  if (pick === "4") { console.log(""); tests.forEach((t, i) => console.log(`  ${String(i + 1).padStart(3)}  ${t.title}  (${t.skill})`)); one = tests[Number((await rl.question("\n  Which one? ")).trim()) - 1] }
-  rl.close()
-  if (pick === "1") return startRun({ tests: "quick" })
-  if (pick === "2") return startRun({ tests: "all" })
-  if (pick === "3") return startRun({ tests: "all", mode: "both" })
-  if (pick === "4" && one) return startRun({ tests: one.id })
-  if (pick === "5") return openPage(makeReport(RESULTS, tests))
-  if (pick === "6" && open) return resume()
-  console.log("  Nothing chosen.")
+  const tests = await loadTests()
+  const ask = async q => { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(q)).trim().toLowerCase() } finally { rl.close() } }
+  const ROUNDS = [
+    { name: "Quick", mode: "system", list: tests.filter(t => t.quick) },
+    { name: "Full", mode: "system", list: tests },
+    { name: "Full without the Memory System", mode: "plain", list: tests },
+  ]
+  for (;;) {
+    const models = myModels(ROOT), system = systemVersion(path.join(ROOT, "system"))
+    const look = (m, round) => { const done = tested(RESULTS, m.label, round.mode, system), have = round.list.filter(t => done.has(t.id)); return { done, have, left: round.list.filter(t => !done.has(t.id)) } }
+    const cell = (m, round) => { const x = look(m, round); return !x.left.length ? `done, ${Math.round(x.have.reduce((a, t) => a + x.done.get(t.id).score, 0) / x.have.length)} pts` : x.have.length ? `${x.have.length} of ${round.list.length}` : "-" }
+    console.log(`\n  KILO TESTS        (for the Memory System as it is now)\n\n     ${"Model".padEnd(34)}${"Quick".padEnd(16)}${"Full".padEnd(16)}Without system`)
+    models.forEach((m, i) => console.log(`  ${i + 1}  ${m.label.slice(0, 32).padEnd(34)}${ROUNDS.map(r => cell(m, r).padEnd(16)).join("")}`))
+    console.log(`\n  Type a model's number to test it.   R = show the results.   Q = quit.`)
+    const pick = await ask("  Your choice, then Enter: ")
+    if (pick === "q" || pick === "") return
+    if (pick === "r") { openPage(makeReport(RESULTS, tests)); continue }
+    const m = models[Number(pick) - 1]
+    if (!m) { console.log("\n  There is no number " + pick + "."); continue }
+    // a rough guess from how long this model took so far
+    const times = ROUNDS.flatMap(r => [...tested(RESULTS, m.label, r.mode, system).values()].map(s => s.minutes)), per = times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0
+    const about = n => !per ? "" : n * per < 90 ? `, about ${Math.max(5, Math.round(n * per / 5) * 5)} minutes` : `, about ${Math.round(n * per / 60)} hours`
+    console.log(`\n  ${m.label}. Which round?\n`)
+    ROUNDS.forEach((r, i) => { const n = look(m, r).left.length; console.log(`  ${i + 1}  ${r.name.padEnd(34)}${n ? `${n} of ${r.list.length} tests left${about(n)}` : "done"}`) })
+    console.log(`\n  (The times are a rough guess. "Without" shows what the model can do on its own.)`)
+    const round = ROUNDS[Number(await ask("  Type 1, 2 or 3 and press Enter (or just Enter to go back): ")) - 1]
+    if (!round) continue
+    let left = look(m, round).left
+    if (!left.length) { if (await ask("  All done already. Run it again from the start? (y/n): ") !== "y") continue; left = round.list }
+    await menuRound(m, round, left)
+    await ask("\n  Press Enter to go back to the menu.")
+  }
+}
+// One model, one round: load it, test, close it again.
+async function menuRound(m, round, list) {
+  const ctl = { after: false, now: false }
+  let unlock, keys, loaded
+  const quit = () => { ctl.kilo?.stop(); ctl.other?.kill(); ctl.model?.kill?.(); process.exit(0) }
+  const closing = () => quit()
+  try {
+    unlock = await onlyOne()
+    process.on("SIGHUP", closing); process.on("SIGINT", closing)   // the window is being closed
+    keys = pauseKeys(ctl, say, quit)
+    say(`\n  While the tests run:   P = pause after the current test.   S = stop now.\n  What is finished is kept. To go on later, pick the same model and round again.\n`)
+    loaded = await loadModel(ROOT, m, ctl, say)
+    if (loaded) {
+      const end = await startRun({ tests: list.map(t => t.id).join(","), mode: round.mode, note: "menu: " + round.name, ctl })
+      say(end === "paused" ? "\nPaused. Finished tests are kept. To go on, pick the same model and round again." : `\nThis round is finished. When you have done all you want, tell Claude "the tests are finished".`)
+    } else say("\nStopped. Nothing was tested.")
+  } catch (e) { say("\n" + (process.env.DEBUG ? e.stack : e.message)) }
+  finally {
+    if (loaded?.ours) { say("Closing the model, so your PC is free again ..."); await loaded.close(); say("The model is closed.") }
+    else await ctl.model?.close()
+    keys?.(); process.off("SIGHUP", closing); process.off("SIGINT", closing); await unlock?.()
+  }
 }
 function openPage(file) {
   console.log("\n  The results are in " + file)
   if (WIN && !process.env.SUITE_NO_OPEN) spawnSync("explorer", [file])
 }
 
-async function startRun({ tests = "quick", mode = "system", repeat = 1, system, note }) {
+async function startRun({ tests = "quick", mode = "system", repeat = 1, system, note, ctl }) {
   const all = await loadTests(), want = tests.split(",")
   const list = tests === "all" ? all : tests === "quick" ? all.filter(t => t.quick) : all.filter(t => want.includes(t.id) || want.includes(t.name))
   if (!list.length) throw new Error("No such test: " + tests)
@@ -97,7 +130,7 @@ async function startRun({ tests = "quick", mode = "system", repeat = 1, system, 
   for (let r = 1; r <= repeat; r++) for (const t of list) for (const m of modes) jobs.push({ key: `${t.id}${modes.length > 1 ? "-" + m : ""}${repeat > 1 ? "-" + r : ""}`, test: t.id, mode: m })
   const run = { id, started: d.toISOString(), note, model: { name: model.name, id: model.id, settings: model.settings }, systemDir, system: systemVersion(systemDir), jobs }
   save(path.join(RESULTS, id, "run.json"), run)
-  await work(run)
+  return work(run, ctl)
 }
 async function resume() {
   const run = unfinished()
@@ -108,7 +141,7 @@ async function resume() {
   await work(run)
 }
 
-async function work(run) {
+async function work(run, ctl = {}) {
   const tests = Object.fromEntries((await loadTests()).map(t => [t.id, t])), file = path.join(RESULTS, run.id, "run.json"), kilo = findKilo(CACHE, say)
   run.kilo = kilo.version
   const left = run.jobs.filter(j => !j.done), awake = keepAwake()
@@ -116,6 +149,7 @@ async function work(run) {
   let n = run.jobs.length - left.length
   try {
     for (const job of left) {
+      if (ctl.after || ctl.now) return "paused"
       const t = tests[job.test]
       if (!t) { job.done = "gone"; continue }
       n++
@@ -123,10 +157,11 @@ async function work(run) {
       if (missing) { job.done = "skipped"; job.why = missing + " is not on this PC"; save(file, run); say(`${n}/${run.jobs.length}  ${t.title}: skipped, ${job.why}`); continue }
       if (systemVersion(run.systemDir) !== run.system) throw new Error("The Memory System was changed during the round, so it stops here. What is finished still counts.")
       const model = liveModel(ROOT), wrong = model.id !== run.model.id ? "Kilo was set to another model" : await modelAnswers(model)
-      if (wrong) throw new Error(`Stopped: ${wrong}. Load the model again with "Start AI.bat", then start "Run Tests.bat" and choose 6.`)
+      if (wrong) throw new Error(`Stopped: ${wrong}. Load the model again with "Start AI.bat", then pick the same round again in "Run Tests.bat".`)
       say(`${n}/${run.jobs.length}  ${t.title}${job.mode === "plain" ? "  [without the system]" : ""}  (${clock()})`)
-      const r = await oneTest(run, job, t, model, kilo)
-      if (r.end === "model gone") throw new Error("The model stopped answering. Load it again with \"Start AI.bat\", then start \"Run Tests.bat\" and choose 6: it goes on with this test.")
+      const r = await oneTest(run, job, t, model, kilo, ctl)
+      if (r.end === "paused") return "paused"
+      if (r.end === "model gone") throw new Error("The model stopped answering. Load it again with \"Start AI.bat\", then pick the same round again in \"Run Tests.bat\": it goes on with this test.")
       job.done = "yes"
       save(file, run)
       const fails = r.results.filter(x => !x.ok)
@@ -156,16 +191,17 @@ async function otherProgram(o, dir) {
   return p
 }
 
-async function oneTest(run, job, t, model, engine) {
+async function oneTest(run, job, t, model, engine, ctl) {
   const out = path.join(RESULTS, run.id, job.key), stamp = run.id.slice(2).replace(/[- ]/g, "")
   const dir = path.join(WORK, stamp, job.key.replace(t.id, t.folder)), home = path.join(WORK, ".engine", stamp, job.key), start = path.join(out, "start"), result = path.join(out, "result")
   for (const d of [out, dir, home]) rm(d)
-  if (fs.existsSync(dir)) throw new Error(`The folder ${dir} is in use by another program. Close it and choose 6 to go on.`)
+  if (fs.existsSync(dir)) throw new Error(`The folder ${dir} is in use by another program. Close it and start the round again.`)
   const state = await prepare(t, dir)
   fs.cpSync(dir, start, { recursive: true })
   makeHome(home, { model, mode: job.mode, systemRoot: ROOT, systemDir: run.systemDir })
   const other = await otherProgram(t.otherProgram, path.join(home, "..", job.key + "-other"))
   const kilo = new Kilo(engine.exe, home, dir)
+  if (ctl) Object.assign(ctl, { kilo, other })
   const r = { test: t.id, mode: job.mode, started: new Date().toISOString(), end: "finished", minutes: 0, turns: [], nudges: 0 }
   const begin = Date.now(), until = begin + (Number(process.env.SUITE_LIMIT_MINUTES) || t.minutes) * 60000
   let chat, reply = "", replies = [], answer = ""
@@ -182,6 +218,7 @@ async function oneTest(run, job, t, model, engine) {
       try { busy = await kilo.busy() } catch (e) { if (kilo.child.exitCode != null) { end = "Kilo's engine stopped"; break } ; continue }
       const c = kilo.counts()
       status(`      ${((Date.now() - begin) / 60000).toFixed(0)} min, step ${c.steps}, ${c.edits} changes, ${c.agent || "-"}`)
+      if (ctl.now) { end = "paused"; break }
       if (stopAfterEdits && c.edits >= stopAfterEdits) { end = "cut off"; break }
       if (!busy.length) { if (++quiet >= 3 && Date.now() - t0 > 3000) break; continue }
       quiet = 0
@@ -229,7 +266,8 @@ async function oneTest(run, job, t, model, engine) {
   if (other) { state.otherAlive = other.exitCode == null && await answers(t.otherProgram.port); try { other.kill() } catch {} }
   r.asked = kilo.asked
   await sleep(500)
-  if (r.end === "model gone") return r
+  if (r.turns.some(x => x.end === "paused")) r.end = "paused"
+  if (r.end === "model gone" || r.end === "paused") return r
   status("      checking the result ...")
   Object.assign(r, { reply, replies, answer, state }, await judge(t, { out, state, reply, replies, answer }))
   r.stats = kiloStats(dir, kilo.db); r.how = behaviour(kilo.db, BENCH)

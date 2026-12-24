@@ -8,14 +8,17 @@ never something the system is taught about: nothing from a benchmark goes into a
 
 **This is the one to use for tuning and for comparing models.** The older single tests are further down.
 
-1. Start the model as usual with "Start AI.bat". When it is loaded you can close the Kilo window.
-2. Double-click **Run Tests.bat** and choose: quick round, full round, or full round with and without the system.
-3. Leave the window open and the AI alone. Everything runs by itself: it makes the projects, talks to the AI,
-   answers its questions, checks the results and opens a page with the points.
-4. Tell Claude "the tests are finished".
+1. Close Kilo and any model (the tests need the graphics card).
+2. Double-click **Run Tests.bat**. It shows each of your models and what is already tested.
+3. Type a model's number, then which round: quick (10 tests), full (24), or full without the Memory System.
+   It loads the model itself, runs everything, and closes the model when the round ends.
+4. **To pause:** press **P** (pause when the current test is done) or **S** (stop now). Closing the window works too.
+   Finished tests are kept. Pick the same model and round later and only the missing tests run.
+5. When you have done all you want, tell Claude "the tests are finished".
 
-Another model: load it with "Start AI.bat" and do the same round again. Stopped halfway (or the PC was needed)?
-Close the window; next time choose 6 to go on. The first time, Kilo's engine may be downloaded (about 100 MB).
+Leave the "AI engine" window that opens alone while the tests run. Full rounds take many hours, so start them when you
+don't need the PC, for example overnight (the PC is kept awake). The first time, Kilo's engine may be downloaded (about 100 MB).
+An update to the Memory System starts the counting again, so finish a set of rounds before installing one.
 
 It does not touch your chats, your memory or your projects: every test has its own copy of the system in
 `Kilo Runs\.engine`, next to the Memory System folder. The finished projects are in `Kilo Runs`; you can delete that folder
