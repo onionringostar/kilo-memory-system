@@ -182,8 +182,9 @@ export function staysInside(cmd, project, temp) {
   const roots = [project, temp].filter(Boolean).map(d => fwd(path.resolve(d)).toLowerCase())
   for (const part of cmd.split(/;|&&|\|\||\n/)) {   // looking at the folder itself is fine, deleting it is not
     const deletes = /(^|[\s|(&{])(rm|rmdir|del|erase|rd|ri|Remove-Item)\s|\.Delete\(/i.test(part)
-    const full = [...part.matchAll(/["']?((?:[a-z]:|\\\\|(?<![\w.*\-:])\/(?=\w{2}))[^"'|;&]*)/gi)].flatMap(m => m[1].split(/[\s,]+(?=[a-z]:|\\\\|\/\w{2})/i)).map(p => fwd(p.trim()).toLowerCase().replace(/\/+$/, ""))
+    const full = [...part.matchAll(/["']?((?:(?<![\w$])[a-z]:|\\\\|(?<![\w.*\-:])\/(?=\w{2}))[^"'|;&]*)/gi)].flatMap(m => m[1].split(/[\s,]+(?=[a-z]:|\\\\|\/\w{2})/i)).map(p => fwd(p.trim()).toLowerCase().replace(/\/+$/, ""))
     if (full.some(p => !roots.some(r => p.startsWith(r + "/") || !deletes && p === r))) return false
+    if (deletes && /(^|\s)["']?(\*|\.|\.[\\/]\*?|\/|\\)["']?(\s|$)/.test(part.replace(/^\s*\S+/, ""))) return false
   }
-  return !/(^|\s)(\*|\.|\.[\\/]\*?|\/|\\)(\s|$)/.test(cmd.replace(/^\s*\S+/, ""))
+  return true
 }
