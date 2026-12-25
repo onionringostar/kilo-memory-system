@@ -196,10 +196,11 @@ async function work(run, ctl = {}) {
   openPage(makeReport(RESULTS, Object.values(tests)))
 }
 
-// Keeps Windows from going to sleep while the tests run (only while this window is open).
+// Keeps Windows from going to sleep while the tests run (only while this window is open). It also closes the error popup
+// of Windows' old script engine when an AI starts a .js file of a test without node: nobody may be there to click OK.
 function keepAwake() {
   if (!WIN) return () => {}
-  const p = spawn("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", `$t = Add-Type -PassThru -Name P -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; while (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue) { [void]$t::SetThreadExecutionState(1); Start-Sleep 30 }`], { stdio: "ignore", windowsHide: true })
+  const p = spawn("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", `$t = Add-Type -PassThru -Name P -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; while (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue) { [void]$t::SetThreadExecutionState(1); Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)".ToLower().Contains('${WORK.toLowerCase().replace(/'/g, "''")}') -and $_.CreationDate -lt (Get-Date).AddSeconds(-10) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 10 }`], { stdio: "ignore", windowsHide: true })
   p.on("error", () => {})
   return () => { try { p.kill() } catch {} }
 }
