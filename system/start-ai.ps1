@@ -29,7 +29,7 @@ if (-not $Model) {
     for ($i = 0; $i -lt $names.Count; $i++) {
         $m = $cfg.models.($names[$i])
         $tag = if ($names[$i] -eq $cfg.primary) { "  <- main model (just press Enter)" } else { "" }
-        $mode = if ($m.mode -eq "simple") { "simple mode" } else { "coordinator + helpers" }
+        $mode = if ($m.mode -eq "simple") { "simple mode" } else { "with helpers for big jobs" }
         if ((Get-Engine $m) -eq "ninfer") { $mode += ", NInfer" }
         Say ("   {0}. {1}  [{2}]{3}" -f ($i + 1), $m.label, $mode, $tag)
     }
@@ -164,7 +164,7 @@ function Connect-Kilo($loadedId, [int]$ctx, $vision) {
     Say ""
     Say "  Ready: $($m.label)" "Green"
     Say "  Memory size (context): $ctx tokens" "Green"
-    if ($agent -eq "coordinator") { Say "  Kilo opens with the Coordinator - just talk to it, it runs the helpers for you." "Green" }
+    if ($agent -eq "coordinator") { Say "  Just talk to Kilo: it does the work, and sends helpers when a job is big." "Green" }
     else { Say "  Kilo opens in simple mode (one assistant, no helpers) - best for this smaller model." "Green" }
     if ($ctx -lt 32768) { Say "  Warning: only $ctx tokens fit. Big jobs may struggle. Try a smaller 'context' in settings\models.json if it won't load bigger." "Yellow" }
 }

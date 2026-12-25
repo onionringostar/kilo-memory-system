@@ -30,10 +30,10 @@ Handy phrases:
 
 | Who | Does | Can change files? | Step limit |
 |---|---|---|---|
-| Coordinator | Plans, delegates, tracks, reports. The only one you talk to | No | 60 |
-| Researcher | Investigates, reads, searches, reviews | No | 30 |
-| Builder | Makes one clearly defined change and runs it | Yes | 250 (safety net) |
-| Checker | Verifies against your words, PASS/FAIL with evidence | No | 30 |
+| Coordinator | Does small and medium jobs itself; plans big ones and sends helpers. The only one you talk to | Yes | 200 |
+| Researcher | Investigates, reads, searches, reviews | No | 60 |
+| Builder | Makes one part of a big job and tests it | Yes | 250 (safety net) |
+| Checker | Verifies against your words, PASS/FAIL with evidence | No; only where a mistake is costly or easy to miss | 60 |
 
 There is also **Solo** (simple mode): one assistant that does the work itself. Start AI picks it
 automatically for models marked `"mode": "simple"` in `settings\models.json` (smaller models are bad at
@@ -41,16 +41,17 @@ delegating). You can also pick it from Kilo's agent menu at any time.
 
 ## How it avoids loops and wasted room
 
-- The Coordinator can't edit, so it can't drift into doing the work itself or ignore "report only".
+- When you only ask to check, review or explain, the first attempt to change a file is refused.
 - Each helper has a high step limit as a safety net against endless loops, and can't start helpers of its own.
 - A task can be started 3 times. After that the task list blocks it and the Coordinator must ask you.
-- A task can't be marked done without evidence (the checker's result).
+- A task can't be marked done without evidence, and with the last task Kilo has to compare the result with your
+  own words once more.
 - Kilo's repeat-detector stops the model repeating the exact same action.
 - If the model stops halfway ("Let me now..."), the plugin nudges it to carry on, at most 3 times, never after
   a question and never when you only asked for a report.
 - Only a summary of memory is loaded (about-me, project summary, open tasks, the last 8 decisions and
   lessons, the last 3 journal entries). Full files are read only when needed.
-- Long procedures (writing briefs, verifying, project intake, audits) are skills that load only when used.
+- Long procedures (writing briefs, project intake, audits) are skills that load only when used.
 - Old tool output is shortened before the model runs out of room; the start and the end (where errors and
   test results usually are) are kept.
 - Long helper reports are shortened for the Coordinator (the full report is saved), and the summary Kilo

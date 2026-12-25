@@ -760,7 +760,7 @@ console.log("Git Bash paths, stopped commands, refused calls")
   }
   const RULE = 'The user has specified a rule which prevents you from using this specific tool call. {"permission":"edit","action":"deny"}'
   const w = await show("s1", "write", RULE), b = await show("s1", "bash", RULE)
-  ok(/files are written by a builder/.test(w) && w.split("[Memory System").length === 2 && /Only this command is refused/.test(b), "a call the coordinator may not make says so, once, with the next step")
+  ok(!/Memory System/.test(w + b), "the main chat may write and run things itself: nothing tells it to leave that to a helper")
   sessions.rc = { parentID: "s1" }; await say("rc", "checker", "check it"); sessions.rb = { parentID: "s1" }; await say("rb", "builder", "build it")
   ok(/look and report/.test(await show("rc", "edit", RULE)) && await show("rb", "edit", RULE) === RULE, "...a checker is told to report the change, a builder without edit tool stays a setup fault")
   const kill = "Unknown: ChildProcess.kill (x )", time = { start: 0, end: 121000 }
@@ -775,6 +775,35 @@ console.log("Git Bash paths, stopped commands, refused calls")
   const o = { output: "<shell_metadata>\nshell tool terminated command after exceeding timeout 120000 ms.\n</shell_metadata>" }
   await h["tool.execute.after"]({ sessionID: "s1", tool: "bash", args: { command: drives[0] } }, o)
   ok(/smaller|one likely folder/.test(o.output) && (await before("bash", { command: drives[0] })).timeout === undefined && (await before("bash", { command: "find / -name build.sh" })).timeout === undefined, "...and gets no extra time when it is repeated")
+}
+
+console.log("The main chat works itself")
+{
+  const dir3 = path.join(tmp, "proj", "direct"); fs.mkdirSync(dir3, { recursive: true })
+  const k = await plugin.server({ ...ctx, directory: dir3 })
+  const said = (text, id = "dir") => k["chat.message"]({ sessionID: id, agent: "code" }, { parts: [{ type: "text", text }] })
+  const tasks = (a) => k.tool.tasks.execute(a, { sessionID: "dir" })
+  const edit = async (id = "dir") => { const a = { filePath: path.join(dir3, "a.js"), content: "1" }; try { await k["tool.execute.before"]({ sessionID: id, tool: "write", callID: "w" }, { args: a }) } catch (e) { return e.message } await k["tool.execute.after"]({ sessionID: id, tool: "write", callID: "w", args: a }, { output: "ok" }); return "" }
+  const sys = async (id = "dir") => { const o = { system: [] }; await k["experimental.chat.system.transform"]({ sessionID: id }, o); return o.system.join("\n") }
+  const REQ = "Make a script that adds up numbers. Say Total: 12.50 at the end."
+  await said(REQ)
+  await tasks({ action: "start", request: REQ, items: ["adds up numbers", "says Total: 12.50", "a third wish"] })
+  ok(await edit() === "", "it may write files")
+  const doing = await tasks({ action: "update", ids: [1, 2, 3], status: "doing" })
+  ok(/T1, T2, T3 are now doing/.test(doing) && !/word for word/.test(doing), "several tasks change in one call, and the answer does not repeat the request")
+  ok(/no task T9/.test(await tasks({ action: "update", ids: [1, 9], status: "done", note: "x" })) && /3 task\(s\) still|\[~\] T1/.test(await tasks({ action: "show" })), "a wrong number changes nothing")
+  ok(/T1, T2 are now done/.test(await tasks({ action: "update", ids: [1, 2], status: "done", note: "ran it: Total: 12.50" })), "its own proof is enough, no checker needed")
+  const last = await tasks({ action: "update", id: 3, status: "done", note: "ran it" })
+  ok(/T3 is now done/.test(last) && /sentence by sentence/.test(last) && last.includes(REQ), "with the last task it sees the user's words once more")
+  const before = await sys()
+  await k.event({ event: { type: "session.compacted", properties: { sessionID: "dir" } } })
+  const after = await sys()
+  ok(!/<your-work>/.test(before) && /<your-work>/.test(after) && /a\.js/.test(after), "after a summary it is told which files it changed")
+  await said("Check this project for mistakes", "look"); sessions.look = {}
+  const no = await edit("look")
+  ok(/asks for an answer/.test(no) && await edit("look") === "", "asked only to look, the first change is refused, once")
+  await said("ok, fix it", "look")
+  ok(await edit("look") === "", "...and a go-ahead opens it")
 }
 
 console.log("A helper sent to make the task list")

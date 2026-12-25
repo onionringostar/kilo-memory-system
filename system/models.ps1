@@ -89,21 +89,18 @@ function Write-KiloModels($cfg, [string]$activeName, [int]$activeContext, [strin
     # as the coordinator (team models) or as solo (simple models). The named agents stay available too.
     if ($agent -eq "coordinator") {
         $codeAgent = [ordered]@{
-            description = "Your main assistant: plans the work, hands it to helpers, checks it and reports back."
-            prompt = "{file:$rootFwd/system/agents/coordinator.md}"
+            description = "Your main assistant: does the work, leads helpers for big jobs, checks it and reports back."
+            prompt = "{file:$rootFwd/system/agents/coordinator.md}`n{file:$rootFwd/system/agents/craft.md}"
             steps = 200
             permission = [ordered]@{
-                # NOT a plain "deny": Kilo copies a plain edit deny onto every helper, which took the builders edit tool away.
-                # "Deny all except a file that never exists" keeps the coordinator read-only without that side effect.
-                edit = [ordered]@{ "*" = "deny"; "*.coordinator-never-writes" = "allow" }
-                bash = [ordered]@{ "*" = "deny"; "git status*" = "allow"; "git log*" = "allow"; "git diff*" = "allow"; "dir*" = "allow"; "ls*" = "allow"; "Get-ChildItem*" = "allow"; "type *" = "allow"; "Get-Content*" = "allow"; "Sort-Object*" = "allow"; "Select-Object*" = "allow"; "Where-Object*" = "allow"; "Format-Table*" = "allow"; "Format-List*" = "allow"; "Measure-Object*" = "allow"; "findstr*" = "allow"; "Select-String*" = "allow"; "Get-FileHash*" = "allow"; "Test-Path*" = "allow"; "Get-Item *" = "allow"; "Get-Command*" = "allow"; "where *" = "allow"; "where.exe*" = "allow"; "Get-Location*" = "allow"; "pwd" = "allow"; "grep *" = "allow"; "head *" = "allow"; "tail *" = "allow"; "wc *" = "allow"; "Group-Object*" = "allow"; "git show*" = "allow"; "node --check*" = "allow"; "python -m py_compile*" = "allow"; "py -m py_compile*" = "allow" }
+                # Never a plain edit "deny" here: Kilo copies it onto every helper, which took the builder's edit tool away.
                 task = [ordered]@{ "*" = "deny"; researcher = "allow"; builder = "allow"; checker = "allow" }
             }
         }
     } else {
         $codeAgent = [ordered]@{
             description = "Simple mode: does the work itself, no helpers."
-            prompt = "{file:$rootFwd/system/agents/solo.md}"
+            prompt = "{file:$rootFwd/system/agents/solo.md}`n{file:$rootFwd/system/agents/craft.md}"
             steps = 200
             permission = [ordered]@{ task = "deny" }
         }

@@ -33,7 +33,7 @@ Everything is plain text you can read in Notepad. Built for one Windows PC (RTX 
 
 | You say | What happens |
 |---|---|
-| Something to build or fix | Your words are saved as a task list, helpers do and check each task, you get a short report |
+| Something to build or fix | Your words are saved as a task list, Kilo does the work and proves each point; big jobs are split up and done with helpers; you get a short report |
 | "Check / review / audit ..." | The researcher looks and you get a report. Nothing is changed |
 | "resume" or "continue" | It carries on with the open tasks, even in a brand-new chat |
 | "remember ..." / "forget ..." | Saved to (or removed from) permanent memory |
