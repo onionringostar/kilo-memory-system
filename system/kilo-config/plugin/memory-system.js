@@ -722,6 +722,35 @@ function browserMisuse(cmd, cwd) {
   return ""
 }
 
+// ------------------------------------------------------------------ the user's mouse, keyboard and screen
+// Seen: a test of a desktop program ran on the screen the user was working on. It switched both monitors to full screen
+// for minutes (Windows' screen process crashed and a monitor stopped taking clicks), and the next test script moved the
+// real mouse and clicked. Calls that do that are refused, also inside a script the command runs; full screen itself
+// can't be seen from a command, so for that there is the rule in craft.md.
+const INPUT_RE = new RegExp([
+  "(?:::|\\.)\\s*(?:SetCursorPos|mouse_event|keybd_event|SendInput|BlockInput|ClipCursor|ChangeDisplaySettings(?:Ex)?[AW]?|SetDisplayConfig)\\s*\\(",
+  "\\bSendKeys\\]\\s*::\\s*Send(?:Wait)?\\b",
+  "WScript\\.Shell[\\s\\S]*\\.SendKeys\\b",
+  "\\[(?:System\\.)?Windows\\.Forms\\.Cursor\\]\\s*::\\s*(?:Position|Clip)\\s*=[^=]",
+  "\\b(?:pyautogui|pydirectinput)\\.(?:move\\w*|\\w*click|drag\\w*|scroll|write|typewrite|press|hotkey|key(?:Down|Up)|mouse(?:Down|Up))\\s*\\(",
+  "\\bDisplaySwitch(?:\\.exe)?\\s+/", "\\bnircmdc?(?:\\.exe)?\\s+(?:setcursor|movecursor|sendmouse|sendkey|setdisplay)",
+  "\\bAutoHotkey\\w*(?:\\.exe)?[\"']?\\s+[^\\n;|]*\\.ahk\\b"].join("|"), "i")
+// a script the command runs: after -File / & / . / an interpreter, or on its own at the start of a statement
+const SCRIPT_RUN_RE = /(?:(?:^|[;&|{(\n])\s*(?:&\s*|\.\s+)?|\s-file\s+|\b(?:powershell|pwsh|python[\d.]*|py|node|cscript|wscript)(?:\.exe)?["']?\s+(?:-[\w:]+\s+(?:Bypass\s+|Unrestricted\s+)?)*)\\?(?:"([^"\n]+\.(?:ps1|py|m?js|vbs))"|'([^'\n]+\.(?:ps1|py|m?js|vbs))'|([^\s"';|&(){}]+\.(?:ps1|py|m?js|vbs))\b)/gi
+// only the user can allow it, in words like "you may use my mouse"
+const INPUT_OK_RE = /\b(?:you (?:may|can)|go ahead and|you(?:'re| are) allowed to|it(?:'s| is) (?:ok|okay|fine) (?:for you )?to|feel free to)\s+(?:use|move|control|take over)\b[^.\n]{0,30}\b(?:mouse|keyboard|screen)\b/i
+function takesOverInput(cmd, cwd, words) {
+  const c = String(cmd || "")
+  if (INPUT_OK_RE.test(words || "")) return ""
+  if (INPUT_RE.test(c)) return "this command"
+  for (const m of c.matchAll(SCRIPT_RUN_RE)) {
+    const name = m[1] || m[2] || m[3]
+    const f = path.isAbsolute(name) ? name : path.join(cwd || ".", name)
+    if (INPUT_RE.test(read(f))) return `the script ${path.basename(f)}`
+  }
+  return ""
+}
+
 // ------------------------------------------------------------------ what a stopped command left running
 // In Git Bash a program is not listed as a child of the shell that started it, so when Kilo ends a command at its time limit
 // the shell goes and the program stays. (Seen: three searches of the whole drive, still running long after, with several GB of
@@ -1390,6 +1419,14 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       if (why) {
         log(`blocked a command: ${oneLine(a.command, 200)}`)
         throw new Error(`Blocked by the Memory System: ${why} To check a web page, use the page_check tool (one run per fix; it closes its browser itself). How a page LOOKS is for the user to judge: ask them to open it.`)
+      }
+      const userWords = `${loadTasks(project).request}\n${(loadTasks(project).later || []).map(itemText).join("\n")}\n${(st && !isHelperSession(st) && st.request) || ""}`
+      const taken = takesOverInput(a.command, a.workdir || dir, userWords)
+      if (taken) {
+        log(`refused a command that uses the user's mouse, keyboard or screen: ${oneLine(a.command, 200)}`)
+        throw new Error(`Refused by the Memory System: ${taken} moves the real mouse, types on the real keyboard or changes the screen mode, on the computer the user is using. ` +
+          "Test another way: the program's own test switch or log, calling its code directly, window messages sent to your own program's window, or for a web page page_check. " +
+          "If only real input can prove it, do not work around this: tell the user what will happen and for how long, and ask them to reply \"you may use my mouse and keyboard\".")
       }
       let foreign = ""
       try { foreign = await stopsForeign(a.command, { kilo: process.pid, windows: cmdWindows, folder: project.dir }, `${loadTasks(project).request}\n${(st && st.request) || ""}`) }

@@ -199,6 +199,20 @@ const ne = { output: "Notes: No edit/write tools existed in this environment, so
 await h["tool.execute.after"]({ sessionID: "s1", tool: "task", args: { subagent_type: "builder", prompt: "x" } }, ne)
 ok(/setup fault/.test(ne.output) && /Install or Repair/.test(ne.output), "a builder without an edit tool is flagged as a setup fault for the coordinator")
 
+console.log("The user's mouse, keyboard and screen")
+{
+  const run = (command) => h["tool.execute.before"]({ tool: "bash", sessionID: "kid", callID: "c" }, { args: { command } }).then(() => "", (e) => String(e.message))
+  fs.writeFileSync(PROJ + "/click.ps1", '[Mouse]::SetCursorPos(650, 261)\n[Mouse]::mouse_event(2, 0, 0, 0, 0)')
+  fs.writeFileSync(PROJ + "/bot.py", "import pyautogui\npyautogui.click(10, 10)")
+  fs.writeFileSync(PROJ + "/shot.ps1", "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)")
+  const refused = async (c) => /Refused.*mouse/.test(await run(c))
+  ok(await refused("powershell -NoProfile -ExecutionPolicy Bypass -File click.ps1 2>&1 | Out-String"), "a test script that moves the real mouse is refused")
+  ok(await refused(`& "${PROJ}/click.ps1"`) && await refused(".\\click.ps1") && await refused("python bot.py"), "...however the script is started")
+  ok(await refused("[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')") && await refused("$w = New-Object -ComObject WScript.Shell; $w.SendKeys('%{TAB}')") && await refused("DisplaySwitch.exe /internal"), "typing keys or switching screens from the command line is refused")
+  for (const c of ["Get-Content click.ps1", "Select-String -Pattern SetCursorPos -Path click.ps1", "Remove-Item click.ps1", "powershell -File shot.ps1", "$el.SendKeys('abc')", "python -m pytest"])
+    ok(await run(c) === "", `allowed: ${c}`)
+}
+
 console.log("Browsers only through page_check")
 const before = (command) => h["tool.execute.before"]({ tool: "bash", sessionID: "kid", callID: "c" }, { args: { command } }).then(() => "", (e) => String(e.message))
 ok(/Blocked/.test(await before('& "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" --headless=new --remote-debugging-port=9222 file:///x.html')), "starting headless Edge directly is blocked")

@@ -287,3 +287,9 @@ fixes they got in the way, so:
   itself, and sent a helper to make the task list, which helpers cannot do. Now a refused call says that it is normal and what the
   next step is, a brief that only asks for the task list is refused once, and the coordinator's text starts with the difference
   between `tasks` (its list) and `task` (send a helper) and the order of the first calls. `pwd`, grep, head, tail and wc are allowed.
+
+## The user's screen, mouse and keyboard
+
+Seen: a desktop program was tested on the screen the user was using, and a monitor stopped taking clicks. `craft.md` now says to test
+in a window and ask first. The plugin refuses commands, and scripts they run, that move the real mouse, type keys or change the screen
+mode, unless the user writes "you may use my mouse and keyboard". It cannot see a program going full screen by itself.
