@@ -245,3 +245,21 @@ fixes they got in the way, so:
 - Listing or copying a build script no longer gets the half hour that running one gets.
 - Agent and skill texts: examples from games and 3D scenes replaced by general ones. New for the coordinator: never make the product
   easier only so that a check can pass (seen: the program was softened because a test script could not finish it).
+
+## Problems a less capable model brought out (2026-12-24, tests with a new local model; none is about that model)
+- Start AI's tool check switched thinking off, Kilo leaves it on. A model that passed 14 of 14 tool checks with thinking failed the
+  quick one 4 of 4 times. Now it is asked like Kilo asks: thinking on, its own sampling settings, room for its thinking budget, and
+  two tries before the warning. "Still thinking when the room ran out" is reported as unclear, not as a warning.
+- Kilo's write tool takes Git Bash's `/f/x` for a folder `f` on the current drive, writes `F:\f\x` and reports success; edit does not
+  find the file at all. Plugin: `/f/...`, `/mnt/f/...`, `/cygdrive/f/...`, `/F:/...` and `/tmp/...` are turned into the Windows path
+  before the file tools, the command's work folder and page_check see them. Only on Windows, and only for drives that exist.
+- A command in Git Bash that hits its time limit leaves its programs running: Git Bash does not list them as children of its shell,
+  so Kilo's clean-up misses them (repeated with `sleep`: it ran on). Plugin: each command carries its own number in its environment
+  (`MEMORY_SYSTEM_CALL`); after a command was stopped, the Git Bash programs with that number are ended, by process number. Commands
+  that end normally are left alone, also when they started a server. Not covered: a program started with Start-Process in PowerShell.
+- The same fault gave the model only "Unknown: ChildProcess.kill". It now reads that the time limit stopped the command. A search of
+  a whole drive gets no extra time when it is repeated; the model is told to search a smaller place.
+- The coordinator took "a rule prevents you" for a broken setup: it tested the shell, read settings files, tried to write the program
+  itself, and sent a helper to make the task list, which helpers cannot do. Now a refused call says that it is normal and what the
+  next step is, a brief that only asks for the task list is refused once, and the coordinator's text starts with the difference
+  between `tasks` (its list) and `task` (send a helper) and the order of the first calls. `pwd`, grep, head, tail and wc are allowed.

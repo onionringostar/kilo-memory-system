@@ -181,20 +181,28 @@ function Server-Info {        # context size and picture support, as the running
 }
 # A quick test that the model really calls tools (Kilo can't read or change files without them).
 # Many home-made or "uncensored" model versions have a chat template without tool support.
-function Test-ToolUse($url, $modelId, $headers, $engine) {
+# The model is asked the way Kilo asks it: thinking left on, with its own sampling settings and enough room to finish thinking.
+# (With thinking switched off a model that uses tools well in Kilo made up an answer instead, and got a false warning.)
+function Test-ToolUse($url, $modelId, $headers, $m) {
     Say "  Checking that the model can use Kilo's tools..." "DarkGray"
+    $budget = if ($m.thinking_budget) { [int]$m.thinking_budget } else { 4096 }
     $body = [ordered]@{
-        model = $modelId; max_tokens = 800; temperature = 0
+        model = $modelId; max_tokens = $budget + 1024
         messages = @(@{ role = "user"; content = "Use the get_time tool to get the time in Paris. Do not answer with text." })
         tools = @(@{ type = "function"; function = @{ name = "get_time"; description = "Get the current time in a city"
                      parameters = @{ type = "object"; properties = @{ city = @{ type = "string" } }; required = @("city") } } })
     }
-    if ($engine -eq "ninfer") { $body.reasoning_effort = "none" } else { $body.chat_template_kwargs = @{ enable_thinking = $false } }
+    if ($m.sampling) { foreach ($sp in $m.sampling.PSObject.Properties) { if ($sp.Name -notlike "_*" -and -not $body.Contains($sp.Name)) { $body[$sp.Name] = $sp.Value } } }
     try {
-        $r = Invoke-RestMethod -Uri "$url/v1/chat/completions" -Method Post -Headers $headers -ContentType "application/json" `
-             -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 10))) -TimeoutSec 180
-        $tc = @($r.choices[0].message.tool_calls)
-        if ($tc.Count -gt 0 -and $tc[0].function.name -eq "get_time") { Say "  Tools: OK" "Green"; return }
+        $cut = $false
+        foreach ($try in 1, 2) {      # answers differ from one time to the next: one miss is no verdict
+            $r = Invoke-RestMethod -Uri "$url/v1/chat/completions" -Method Post -Headers $headers -ContentType "application/json" `
+                 -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 10))) -TimeoutSec 300
+            $tc = @($r.choices[0].message.tool_calls)
+            if ($tc.Count -gt 0 -and $tc[0].function.name -eq "get_time") { Say "  Tools: OK" "Green"; return }
+            if ($r.choices[0].finish_reason -eq "length") { $cut = $true; break }
+        }
+        if ($cut) { Say "  (The tool test is not clear: the model was still thinking when its room ran out. Kilo may work fine.)" "DarkGray"; return }
         Say "" ; Say "  WARNING: this model did not use Kilo's tools in a quick test." "Yellow"
         Say "  It can chat, but it will probably fail at reading or changing files, and jobs will stall." "Yellow"
         Say "  Models from 'unsloth/...' on Hugging Face usually work; home-made or 'uncensored' versions often don't." "Yellow"
@@ -271,7 +279,7 @@ function Start-NInfer {
         if ($ready) {
             [IO.File]::WriteAllText($modeFile, $mode)
             Connect-Kilo $id $ctx $vision
-            Test-ToolUse $nbase $id @{} "ninfer"
+            Test-ToolUse $nbase $id @{} $m
             Open-Kilo
             Say ""
             Say "  Keep this window open while you use the AI. Close it to stop the model and free the graphics card." "Cyan"
@@ -365,7 +373,7 @@ if (-not $loaded) {
 $si = Server-Info
 Connect-Kilo $loaded.id $si.ctx $si.vision
 $hdr = @{}; $k = Get-Key; if ($k -and $k -ne "not-set-yet") { $hdr.Authorization = "Bearer $k" }
-Test-ToolUse $base $loaded.id $hdr "unsloth"
+Test-ToolUse $base $loaded.id $hdr $m
 Open-Kilo
 Say ""
 Say "  Keep this window open while you use the AI. Close it to stop the model and free the graphics card." "Cyan"
