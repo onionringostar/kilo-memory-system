@@ -1253,10 +1253,10 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         // Asked only to look? "Don't change the tests" in a request for work is a limit, not a wish for a report. (Seen: "write
         // tests ..., the code is right, please don't change it" was taken for one.)
         const DO = "(?:change|fix|edit|touch|modify|repair|alter)", LEAVE = `(?:do not|don'?t|never|without) ${DO.slice(0, -1)}|changing|fixing|editing|touching|modifying)`
-        const onlyLook = new RegExp(`\\b(?:report only|only report|just report|(?:only|just) tell me|just (?:look|check|review)|read[- ]only|no changes|change nothing|${LEAVE} (?:a thing|anything|any files?|any code|my (?:files|code|project))(?! (?:else|other|in|on|about|outside|except|besides|apart)\\b))`, "i").test(text)
+        const onlyLook = new RegExp(`\\b(?:report only|only report|just report|just (?:look|check|review)|read[- ]only|no changes|change nothing|${LEAVE} (?:a thing|anything|any files?|any code|my (?:files|code|project))(?! (?:else|other|in|on|about|outside|except|besides|apart)\\b))`, "i").test(text)
         const rest = text.replace(new RegExp(`\\b${LEAVE}\\b[^.,;!?\\n]*`, "gi"), " ")
-        const work = /\b(?:fix|repair|change|add|build|make|write|create|implement|update|remove|install|set ?up|translate|convert|must|should|needs? to)\b/i.test(rest)
-        s.reportOnly = onlyLook || (!work && /^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text))
+        const work = /\b(?:fix|repair|change|add|build|make|write|create|implement|update|remove|install|set ?up|translate|convert|must|should|needs? to|(?:i'd|i would) like (?:an?|the|my|to have)|i (?:want|need) (?:an?|the|my|to have))\b/i.test(rest)
+        s.reportOnly = onlyLook || (!work && /\b(?:only|just) tell me\b|^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text))
       }
       if (text && text.length >= 500 && !isHelperSession(s)) write(project.request, `Saved ${stamp()}\n\n${text}\n`)
     }),
