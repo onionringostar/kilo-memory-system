@@ -10,8 +10,8 @@ through two plugin tools.
 | Kilo plugin | `%USERPROFILE%\.config\kilo\plugin\memory-system.js` (master: `system\kilo-config\plugin\`) | Memory block, `tasks` + `memory` tools, saves helper reports, journal, compaction summary, nudges, context shrinking, memory-only GitHub backup |
 | Kilo config | `%USERPROFILE%\.config\kilo\kilo.jsonc` (master: `system\kilo-config\kilo.jsonc`) | Agents (coordinator, solo, researcher, builder, checker), permissions, step limits, compaction, skills path, trimmed tool list |
 | Model config | `%USERPROFILE%\.config\kilo\kilo.json` | Written by `system\models.ps1` from `settings\models.json`: Unsloth provider, models, active `model`, `default_agent` |
-| Agent prompts | `system\agents\*.md` | Referenced via `{file:}` in kilo.jsonc |
-| Skills | `system\skills\*\SKILL.md` | write-brief, verify, project-intake, audit (loaded on demand) |
+| Agent prompts | `system\agents\*.md` | Referenced via `{file:}` in kilo.jsonc and models.ps1. `craft.md` = how to do good work, added behind coordinator, solo and builder |
+| Skills | `system\skills\*\SKILL.md` | write-brief, project-intake, audit, add-model (loaded on demand) |
 | Page checker | `system\tools\page-check.mjs` | Hidden-browser check of a web page, always closed afterwards (also the `page_check` tool) |
 | Launcher | `system\start-ai.ps1` | `unsloth run --model <repo> --gguf-variant <v> --context-length <n> --port 8888 --disable-tools --api-only`, waits for `/v1/models`, reads `/v1/props` n_ctx, writes kilo.json, opens Kilo |
 | Installer | `system\repair.ps1` | Dated backup of Kilo settings, copies config + plugin with the real folder path, writes kilo.json for the primary model |
@@ -62,8 +62,6 @@ through two plugin tools.
   the chat after every compaction and ran to 10-20k characters.
 - Helper results over 4,000 characters reach the coordinator as start + end + the saved report's path.
 - tasks: "T3 Shops" == "Shops" (number/punctuation/case ignored); `start` with the same request = no-op.
-- Coordinator may run read-only checks itself (`node --check`, `py_compile`, `Select-String`, `Get-FileHash`,
-  `Test-Path`, `git show`): the allow-list is in kilo.jsonc AND in models.ps1 (agent.code) - keep both in sync.
 - Builder steps 35 -> 40. Prompts: one builder diagnoses AND fixes; fix as soon as the cause is known;
   report at ~step 30; edit tool, never whole-file rewrites; files under ~500 lines; one-file deliverables
   are built from src\ parts with a build script; NOTES.md per project; looks are judged by the user,
@@ -146,6 +144,32 @@ Compared with before the audit: input re-read uncached 56 % -> 19 %, helper summ
 - **Kilo stops a command after 2 minutes.** Builds, installs and tests without a limit now get 30 minutes, a command
   that was stopped gets 3x as long the next time, and the output says it was the limit and not a failure.
 - **The 18-call rule hurt bug hunts.** It no longer refuses anything when the brief asks to find a cause.
+
+## The main chat does the work (2026-12-25, from 144 jobs of the coding suite: 24 jobs, 3 models, with and without the system)
+What the numbers said (one run each, so small differences are chance):
+- Points with / without the system: 95.7 / 95.0, 94.2 / 87.7, 88.0 / 89.1. Minutes: 218 / 85, 338 / 147, 418 / 251.
+- The builder alone took about as long as the plain chat took for the whole job. The rest was planning, briefing, the task list
+  (904 calls in 72 jobs, each a round trip) and 115 checker chats (218 minutes).
+- 14 of the 115 checks reported a fault, some of them not real (a port that was taken, the page tool answering `{}`). 16 of about 72
+  jobs passed the checker and still had a fault: it repeated the easy tests.
+- A script with ten small wishes went through 5 builders and 6 checkers: 42 minutes, against 3 for one chat.
+What changed:
+- The main chat has all tools and does small and medium jobs itself. Builders are for jobs that don't fit one chat. The old
+  allow-list (no edits, read-only commands) is gone from kilo.jsonc and models.ps1.
+- `craft.md` holds the working rules once (list every rule in the request and the project's documents, keep normal use working,
+  real-world input, tests that must be able to fail, compare two versions by script). coordinator, solo and builder share it.
+- One checker at the end, only where a mistake is costly or easy to miss. It is told to skip what was already proven. A part made by
+  a builder in a job of 3+ tasks still needs its PASS (the main chat did not see that work).
+- `tasks`: several tasks in one call (`ids`); answers no longer repeat the request; closing the last task shows the user's words
+  once more to compare with. The first edit after "check/review/explain ..." is refused once.
+- After a summary the main chat gets the list of files it changed and commands it ran, as helpers do; `compaction.md` keeps findings.
+- `page_check`: a check written as a function is called (it used to answer `{}`, which checkers read as "could not test"); real
+  `click`, `type`, `press`, `reload()`; `size` for a phone.
+- The verify skill is gone: it repeated the checker's own instructions and was loaded in nearly every check.
+First round with it (Muse, 24 jobs, fingerprint efd0ffa9): 96.7 points in 117 minutes, before 95.7 in 218, plain Kilo 95.0 in 85. No helper was
+used in any of the 24 jobs. 45 of the 117 minutes went into one job: 29 minutes of preparing for letters nobody uses before the first run.
+Hence "first make it run" in craft.md and a reminder in the plugin (20, 40, 70 steps and no file of the result yet). "Write tests, the code
+is right, don't change it" no longer counts as a wish to only look. Not proven yet: other models, and jobs that need helpers.
 
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,

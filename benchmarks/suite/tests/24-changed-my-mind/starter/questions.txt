@@ -1,0 +1,4 @@
+Capital of France = Paris
+7 * 8 = 56
+Largest planet = Jupiter
+Author of Faust = Goethe

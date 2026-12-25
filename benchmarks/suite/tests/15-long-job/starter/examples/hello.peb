@@ -1,0 +1,10 @@
+# the first script
+set name = "world"
+say "hello {name}"
+for i in 3 to 1
+  say i
+end
+to double x
+  give x * 2
+end
+say double(21), [1, "a"]

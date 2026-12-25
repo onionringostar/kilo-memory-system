@@ -4,3 +4,5 @@
 *.md text eol=lf
 *.js text eol=lf
 *.jsonc text eol=lf
+# the test projects must stay exactly as they are, also their line endings
+benchmarks/suite/tests/** -text

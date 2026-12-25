@@ -65,7 +65,7 @@ try {
     }
     if ($Repo -notmatch '^(?i:unsloth/)') { Say "  Tip: if a version from 'unsloth/' exists for this model, it usually works better with Kilo." "DarkGray" }
     $big = $Repo -match '(?i)(2[0-9]|3[0-9]|4[0-9]|[5-9][0-9])b'
-    if (-not $Mode) { $Mode = Ask "Mode: 'team' (Coordinator + helpers, for strong models) or 'simple' (one assistant, for smaller models)" ($(if ($big) { "team" } else { "simple" })) }
+    if (-not $Mode) { $Mode = Ask "Mode: 'team' (does the work, with helpers for big jobs, for strong models) or 'simple' (one assistant, for smaller models)" ($(if ($big) { "team" } else { "simple" })) }
     if ($Mode -notin @("team", "simple")) { throw "Mode must be team or simple." }
     if ($Context -le 0) { $Context = [int](Ask "Memory size in tokens (smaller = safer on the graphics card)" ($(if ($Mode -eq "team") { "65536" } else { "32768" }))) }
     if ($maxCtx -ge 8192 -and $Context -gt $maxCtx) { Say "  (This model holds at most $maxCtx tokens - using that.)" "DarkGray"; $Context = $maxCtx }

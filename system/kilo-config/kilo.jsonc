@@ -85,23 +85,19 @@
   },
 
   "agent": {
-    // ---- The one you talk to. It plans, delegates, tracks and reports. It cannot edit files
-    //      (so it can't start "just doing it" when things get hard, and it can't ignore "report only").
-    //      IMPORTANT: edit is written as "deny everything except one file that never exists", NOT as a
-    //      plain "deny". Kilo copies a plain edit "deny" from the coordinator onto every helper it starts,
-    //      which silently took the builder's edit tool away (found 2026-12-17). The allowlist form keeps
-    //      the coordinator read-only but is not passed down to helpers.
-    //      It may run quick read-only checks itself (syntax checks, searching, file hashes) and the
-    //      page_check tool, so it doesn't need a whole helper just to run "node --check".
+    // ---- The one you talk to. It does small and medium work itself and leads helpers for big jobs.
+    //      (Until 2026-12-25 it could not edit files: in the 72-job test every small script then went through
+    //      a planner, a builder and a checker, which took about twice as long as one chat and was not better.)
+    //      Never give it a plain edit "deny": Kilo copies that onto every helper it starts, which silently
+    //      took the builder's edit tool away (found 2026-12-17).
+    //      craft.md = how to do good work, shared by everyone who changes files.
     "coordinator": {
       "mode": "primary",
-      "description": "Your main assistant: plans the work, hands it to helpers, checks it and reports back.",
-      "prompt": "{file:F:/Projects/Memory System/system/agents/coordinator.md}",
+      "description": "Your main assistant: does the work, leads helpers for big jobs, checks it and reports back.",
+      "prompt": "{file:F:/Projects/Memory System/system/agents/coordinator.md}\n{file:F:/Projects/Memory System/system/agents/craft.md}",
       "steps": 200,
       "color": "#8B5CF6",
       "permission": {
-        "edit": { "*": "deny", "*.coordinator-never-writes": "allow" },
-        "bash": { "*": "deny", "git status*": "allow", "git log*": "allow", "git diff*": "allow", "dir*": "allow", "ls*": "allow", "Get-ChildItem*": "allow", "type *": "allow", "Get-Content*": "allow", "Sort-Object*": "allow", "Select-Object*": "allow", "Where-Object*": "allow", "Format-Table*": "allow", "Format-List*": "allow", "Measure-Object*": "allow", "findstr*": "allow", "Select-String*": "allow", "Get-FileHash*": "allow", "Test-Path*": "allow", "Get-Item *": "allow", "Get-Command*": "allow", "where *": "allow", "where.exe*": "allow", "Get-Location*": "allow", "pwd": "allow", "grep *": "allow", "head *": "allow", "tail *": "allow", "wc *": "allow", "Group-Object*": "allow", "git show*": "allow", "node --check*": "allow", "python -m py_compile*": "allow", "py -m py_compile*": "allow" },
         "task": { "*": "deny", "researcher": "allow", "builder": "allow", "checker": "allow" }
       }
     },
@@ -110,7 +106,7 @@
     "solo": {
       "mode": "primary",
       "description": "Simple mode: does the work itself, no helpers. Best for smaller models.",
-      "prompt": "{file:F:/Projects/Memory System/system/agents/solo.md}",
+      "prompt": "{file:F:/Projects/Memory System/system/agents/solo.md}\n{file:F:/Projects/Memory System/system/agents/craft.md}",
       "steps": 200,
       "color": "#64748B",
       "permission": { "task": "deny" }
@@ -132,8 +128,8 @@
     "builder": {
       "mode": "subagent",
       "hidden": true,
-      "description": "Makes one clearly defined change (creates or edits specific files) and checks it runs. Give it the goal, the files, the decisions already made and what 'done' means.",
-      "prompt": "{file:F:/Projects/Memory System/system/agents/builder.md}",
+      "description": "Makes one part of a big job and checks it runs. Give it the goal, the files, the decisions already made and what 'done' means.",
+      "prompt": "{file:F:/Projects/Memory System/system/agents/builder.md}\n{file:F:/Projects/Memory System/system/agents/craft.md}",
       "steps": 250,
       "color": "#10B981",
       "permission": { "task": "deny", "todowrite": "deny", "tasks": "deny", "memory": "deny" }

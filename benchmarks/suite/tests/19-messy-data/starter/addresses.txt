@@ -1,0 +1,9 @@
+### my addresses, since 1998 ###
+Berg, Anna | 030/123 456 | anna@example.com | 3.4.78 | likes tulips
+Lind, Bo | +46 8 123-45; 0170 99 88 77 | BO@Example.com | 1985-12-01 |
+Ohm, Ute | | - | | moved to Ulm; has a dog
+
+berg, anna | (030) 123456; 0044 20 555 | anna.berg@example.org | | sister of Tom
+Falk, Ida | 0711-4455 | ida@example.net | 31.12.01 | 
+this line is from the old phone
+Marsh, Cleo | 12ab | cleo@example.com | 30.2.1990 | call after 6 pm

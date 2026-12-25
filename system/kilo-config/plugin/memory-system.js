@@ -277,12 +277,12 @@ function saveTasks(p, t) {
   write(p.tasksView, renderTasks(p, t, true) + "\n")
 }
 const MARK = { todo: "[ ]", doing: "[~]", done: "[x]", blocked: "[!]" }
-function renderTasks(p, t, full) {
+function renderTasks(p, t, full, brief) {
   const open = t.items.filter((i) => i.status !== "done")
   const done = t.items.filter((i) => i.status === "done")
   const line = (i) => `- ${MARK[i.status] || "[ ]"} T${i.id} ${i.text}${i.note ? `  -- ${i.note}` : ""}${i.attempts > 1 ? ` (try ${i.attempts}/${MAX_ATTEMPTS})` : ""}`
   const out = [`# Task list: ${p.name}`, "(written automatically - [ ] to do, [~] in progress, [x] done, [!] blocked)", ""]
-  if (t.request) out.push(`## The user's request (${t.requestAt}), word for word`, clip(t.request, full ? 20000 : LIMIT.request, p.tasksView), "")
+  if (t.request && !brief) out.push(`## The user's request (${t.requestAt}), word for word`, clip(t.request, full ? 20000 : LIMIT.request, p.tasksView), "")
   out.push("## Open", open.length ? open.map(line).join("\n") : "(nothing open)", "")
   if (full) out.push("## Done", done.length ? done.map(line).join("\n") : "(none yet)")
   else if (done.length) out.push(`## Done: ${done.length} task(s) - last: ${done.slice(-3).map((i) => "T" + i.id + " " + oneLine(i.text, 60)).join("; ")}`)
@@ -302,6 +302,21 @@ function projectSize(dir) {
     }
   }
   return { files, code }
+}
+// Was anything but notes written in this folder since then, by whatever means? (In a very big folder: "yes", so nobody is bothered.)
+function changedSince(dir, when) {
+  const todo = [dir]
+  for (let seen = 0; todo.length;) {
+    const d = todo.shift()
+    let list = []
+    try { list = fs.readdirSync(d, { withFileTypes: true }) } catch {}
+    for (const e of list) {
+      if (++seen > 5000) return true
+      if (e.isDirectory()) { if (!/^(\.git|node_modules|__pycache__|\.venv|venv)$/i.test(e.name)) todo.push(d + "/" + e.name) }
+      else if (!DOC_FILE_RE.test(e.name)) { try { if (fs.statSync(d + "/" + e.name).mtimeMs > when) return true } catch {} }
+    }
+  }
+  return false
 }
 // Parts of the user's request that no task mentions. (Seen: only the seven numbered goals became tasks, and "use the
 // models and animations in Models" was lost.) Plain word matching, so it can list a line too many: the model decides.
@@ -577,17 +592,12 @@ function markCutWrites(messages) {
 // Kilo's answer to a call that an agent's role does not allow reads like a fault in the setup ("a rule prevents you"). Models
 // then tested the tool again, read the settings, or tried to do the work themselves. Say what it means and what to do next.
 const RULE_RE = /user has specified a rule which prevents you/i
-const RULE_COORDINATOR_EDIT = " [Memory System: this is normal, nothing is broken. You are the coordinator, and files are written by a builder. " +
-  "Next step: if the task list is empty, call the `tasks` tool yourself (action \"start\"); then call the `task` tool with subagent_type \"builder\" and a brief.]"
-const RULE_COORDINATOR_BASH = " [Memory System: this is normal, nothing is broken. Only this command is refused: you have a short list of read-only commands. " +
-  "Do not test the tool again and do not look for the rule in settings files. To look at files use read, glob or grep. Anything else is a helper's work: call the `task` tool.]"
 const RULE_READER_EDIT = " [Memory System: this is normal, nothing is broken. Your job is to look and report, not to change files. Put the change that is needed in your report.]"
 function markRefusals(messages, s, helper) {
   for (const m of messages) for (const p of m.parts || []) {
     if (p.type !== "tool" || !p.state || p.state.status !== "error" || typeof p.state.error !== "string") continue
     if (!RULE_RE.test(p.state.error) || p.state.error.includes("[Memory System:")) continue
-    if (EDIT_TOOLS.has(p.tool)) p.state.error += !helper ? RULE_COORDINATOR_EDIT : /^(?:researcher|checker)$/.test(s.agent || "") ? RULE_READER_EDIT : ""
-    else if (p.tool === "bash" && !helper) p.state.error += RULE_COORDINATOR_BASH
+    if (helper && EDIT_TOOLS.has(p.tool) && /^(?:researcher|checker)$/.test(s.agent || "")) p.state.error += RULE_READER_EDIT
   }
 }
 // A command that was stopped: what happened, in words that lead to the next step.
@@ -913,6 +923,7 @@ const server = async (ctx) => {
   const changedFiles = new Set()
   const sessionEdits = new Map()   // helper chat id -> files it changed (so a notes-only builder doesn't undo a code check)
   const agentModes = {}
+  let alone = false                // simple mode: the main chat has no helpers
   const helpersUsed = []
   const S = (id) => { if (!sessions.has(id)) sessions.set(id, {}); return sessions.get(id) }
   const isHelperAgent = (agent) => !!agent && (HELPERS.has(agent) || agentModes[agent] === "subagent")
@@ -929,10 +940,9 @@ const server = async (ctx) => {
     noteRealTry(s, command, output, said !== undefined ? said : code)
     return true
   }
-  // Remember (in tasks.json, so also after a restart) that a helper really tried what is in the folder.
+  // Remember (in tasks.json, so also after a restart) that somebody really tried what is in the folder.
   function noteRealTry(s, command, output, exit) {
     const said = String((output && output.output) || "")
-    if (!isHelperSession(s)) return
     if (REPAIR_RE.test(command)) s.repaired = true
     // Each part of a command line on its own: "copy the folder; build it" is a try, "copy build.bat" is not.
     if (!command.split(/[;\n|&]/).some((c) => REAL_TRY_RE.test(c) && !NO_TRY_RE.test(c) && !READ_ONLY_CMD_RE.test(c) && !SHELL_WRITE_RE.test(c) && !/^\s*(?:copy|xcopy|robocopy|move|del|cp|mv|rm|git)\b/i.test(c))) return
@@ -985,6 +995,16 @@ const server = async (ctx) => {
     if (s.agent !== "builder" || looksForCause(s) || idleCalls(s) < NO_CHANGE_BLOCK || (sessionEdits.get(id) || new Set()).size) return false
     if (READ_TOOLS.has(tool)) return true
     return tool === "bash" && !!args && typeof args.command === "string" && READ_ONLY_CMD_RE.test(args.command)
+  }
+  // Preparing without end. (Seen: 29 of 45 minutes, 70 calls, on tables for letters nobody in the data uses, before the program
+  // ran for the first time. The first run then showed two ordinary faults within a minute.) Scratch files don't count.
+  const START_LATE = [20, 40, 70]
+  const lateNudge = (s) => {
+    if (isHelperSession(s) || s.reportOnly || looksForCause({ brief: s.request }) || !openTasks(project).length) return ""
+    const n = (s.toolsTotal || 0) - (s.toolsAtRequest || 0)
+    if (!START_LATE.includes(n) || changedSince(project.dir, s.requestAt || 0)) return ""
+    return `\n\n[Memory System: ${n} steps and nothing of the result exists in the project folder yet. Make a simple version that runs on the user's own data now, and compare its result. ` +
+      "What is still wrong shows by itself then. Rare cases come after that, and only those the user could really meet.]"
   }
   const noChangeNudge = (s, id, tool) => {
     if (s.agent !== "builder" || EDIT_TOOLS.has(tool)) return ""
@@ -1175,7 +1195,7 @@ const server = async (ctx) => {
     return ""
   }
   const AUTO = "(Automatic reminder from the system, not a new request from me - do not save it as my request.) "
-const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't plan everything at once: do the next single step now. Hand big or file-heavy work to a helper. Keep your thinking short."
+const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't plan everything at once: do the next single step now. Keep your thinking short."
   const NUDGE_GO = AUTO + "Carry on: do the next open task now (don't announce it, just do it). Stop only when every task is done and checked, a task is blocked and needs my decision, or you truly need an answer from me."
   async function nudge(id, why, kind) {
     const s = S(id)
@@ -1199,6 +1219,8 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
 
     config: safe("config", async (cfg) => {
       for (const [name, a] of Object.entries((cfg && cfg.agent) || {})) if (a && a.mode) agentModes[name] = a.mode
+      const may = ((((cfg && cfg.agent) || {}).code || {}).permission || {}).task
+      alone = may === "deny"
     }),
 
     "chat.message": safe("chat.message", async (input, output) => {
@@ -1226,11 +1248,15 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       s.nudges = 0; s.aborted = false; s.compactedRun = false; s.nudgedCompaction = false; s.toolsSinceCompact = 0
       s.todos = []; s.lastText = ""; s.thoughtTooLong = false; s.tasksTouched = false; s.waitingBg = 0
       if (text) {
-        s.request = text
+        s.request = text; s.lookRefused = false; s.toolsAtRequest = s.toolsTotal || 0; s.requestAt = Date.now()
         if (!isHelperSession(s)) keepLaterWords(text)
-        const saysNoChanges = /\b(report only|only report|just report|just (look|check|review)|do not (change|fix|edit|touch|modify)|don'?t (change|fix|edit|touch|modify)|without (changing|fixing|editing)|no changes|read[- ]only)\b/i.test(text)
-        s.reportOnly = saysNoChanges || (/^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text) &&
-          !/\b(fix|change|add|build|make|implement|update|remove|create|install|set ?up)\b/i.test(text))
+        // Asked only to look? "Don't change the tests" in a request for work is a limit, not a wish for a report. (Seen: "write
+        // tests ..., the code is right, please don't change it" was taken for one.)
+        const DO = "(?:change|fix|edit|touch|modify|repair|alter)", LEAVE = `(?:do not|don'?t|never|without) ${DO.slice(0, -1)}|changing|fixing|editing|touching|modifying)`
+        const onlyLook = new RegExp(`\\b(?:report only|only report|just report|just (?:look|check|review)|read[- ]only|no changes|change nothing|${LEAVE} (?:a thing|anything|any files?|any code|my (?:files|code|project))(?! (?:else|other|in|on|about|outside|except|besides|apart)\\b))`, "i").test(text)
+        const rest = text.replace(new RegExp(`\\b${LEAVE}\\b[^.,;!?\\n]*`, "gi"), " ")
+        const work = /\b(?:fix|repair|change|add|build|make|write|create|implement|update|remove|install|set ?up|translate|convert|must|should|needs? to|(?:i'd|i would) like (?:an?|the|my|to have)|i (?:want|need) (?:an?|the|my|to have))\b/i.test(rest)
+        s.reportOnly = onlyLook || (!work && /\b(?:only|just) tell me\b|^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text))
       }
       if (text && text.length >= 500 && !isHelperSession(s)) write(project.request, `Saved ${stamp()}\n\n${text}\n`)
     }),
@@ -1248,6 +1274,9 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         if (s.compactedRun && isHelperSession(s) && s.brief) s.snapshot += "\n\n<your-job>\nYour earlier chat was summarised to save space. You are still on the SAME job, and everything below is yours.\n\n" +
           "## Your brief, word for word\n" + clip(s.brief, LIMIT.request, project.reports) +
           "\n\n## What you have already done (recorded by the system - count it as your own work in your report)\n" + helperFacts(id) + "\n</your-job>"
+        // The main chat does work itself, so it needs the same after a summary.
+        else if (s.summarised && (sessionEdits.get(id) || new Set()).size) s.snapshot += "\n\n<your-work>\nThis chat was summarised to save space. What you did in it so far (recorded by the system):\n" + helperFacts(id) +
+          (!alone && openTasks(project).length > 1 ? "\nThis is turning into a big job: consider giving each remaining part that stands alone to a builder." : "") + "\n</your-work>"
       }
       output.system.push(s.snapshot)
       s.systemChars = (output.system || []).reduce((n, x) => n + String(x || "").length, 0)
@@ -1282,6 +1311,12 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         log(`refused a builder's ${input.tool} call: ${idleCalls(st)} look-ups and no file changed yet`)
         throw new Error(`Refused by the Memory System: ${idleCalls(st)} look-ups and no file changed yet, so looking around is paused. ` +
           "Your next call must write or edit a file of the change (or run the build/program), or stop and give your final report saying exactly what blocks you.")
+      }
+      if (st && st.reportOnly && !st.lookRefused && !isHelperSession(st) && EDIT_TOOLS.has(input.tool)) {
+        st.lookRefused = true
+        log("refused one edit: the user only asked to look")
+        throw new Error("Refused by the Memory System (once): the user's message asks for an answer, not for a change. Give the answer, say what you would change, and wait for their go-ahead. " +
+          "If their words really do ask for this change (or you only write a scratch file or a report they asked for), make the call again: it will go through.")
       }
       const a = output && output.args
       const was = a ? realPaths(input.tool, a) : ""
@@ -1397,6 +1432,8 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         // A builder that only looks around runs out of steps with nothing to show (seen: 50 steps of reading,
         // then the same again after a re-send). Remind it, inside its own chat, to start changing things.
         if (ranSomething && helperChat) saveProgress(input.sessionID)
+        const late = lateNudge(s)
+        if (late && output && typeof output.output === "string") { output.output += late; log("nothing of the result exists yet after many steps: asked for a first simple version") }
         const nudge = noChangeNudge(s, input.sessionID, input.tool)
         if (nudge && output && typeof output.output === "string") { output.output += nudge; log(`builder kept looking without changing anything (${s.toolsTotal} tool calls): reminded it`) }
       }
@@ -1506,7 +1543,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         s.compacting = false
         s.summary = ""
         s.snapshot = ""
-        s.compactedRun = true
+        s.compactedRun = true; s.summarised = true
         s.toolsSinceCompact = 0
         return
       }
@@ -1670,6 +1707,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       (words ? "The user's own request, word for word. It outranks everything above: where the brief is shorter or softer, these words decide. " +
         "Check the part this brief is about, and report anything the result breaks or leaves out.\n<user-request>\n" + clip(words, LIMIT.request, project.tasksView) + "\n</user-request>\n" : "") +
       (later.length ? "What the user said later (newest last, the newest wins):\n" + later.map((x) => `- ${x.at}: ${x.text}`).join("\n") + "\n" : "") +
+      (changedFiles.size ? "Files changed so far (recorded): " + [...changedFiles].slice(-30).join(", ") + "\n" : "") +
       "\nYour report must also contain these lines:\n" +
       (doing.length > 1 ? "One line for EACH task, starting with its number, then OK, FAIL or NOT CHECKED, then your own proof. For example \"T9: OK - <proof>\". The tasks:\n" +
         doing.map((i) => `- T${i.id} ${oneLine(i.text, 160)}`).join("\n") + "\n" : "") +
@@ -1743,13 +1781,14 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       tasks: tool({
         description: "The project's persistent task list (survives closing the chat, compaction and model switches). " +
           "start: save the user's request word for word and turn EVERY requirement into a task (use the user's own words). " +
-          "add: add tasks. update: change one task's status (todo, doing, done, blocked) with a short note (done needs evidence, e.g. 'checker PASS: tests ran'). " +
+          "add: add tasks. update: change the status (todo, doing, done, blocked) of one task (id) or several at once (ids) with a short note (done needs evidence: what you ran and what came out). " +
           "show: the full list. clear_done: archive finished tasks.",
         args: {
           action: z.enum(["start", "add", "update", "show", "clear_done"]),
           request: z.string().optional().describe("start only: the user's request, word for word"),
           items: z.array(z.string()).optional().describe("start/add: one short task per requirement, as plain sentences (not JSON)"),
           id: z.number().optional().describe("update: task number, e.g. 3 for T3"),
+          ids: z.array(z.number()).optional().describe("update: several task numbers that get the same status and note, e.g. [1,2,3]"),
           status: z.enum(["todo", "doing", "done", "blocked"]).optional(),
           note: z.string().optional().describe("update: short note - evidence for done, reason for blocked"),
         },
@@ -1787,44 +1826,58 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
               "\nAdd a task (action add, the user's own words) for each one that asks for something. Background needs no task; a limit (\"never ...\") goes into every brief."
             if (skipped.length) msg += ` Already on the list (not added again): ${skipped.join(", ")}.`
           } else if (args.action === "update") {
-            const item = t.items.find((i) => i.id === Number(args.id))
-            if (!item) return `There is no task T${args.id}. Use action "show" to see the list.`
+            const ids = [...new Set((args.ids && args.ids.length ? args.ids : [args.id]).map(Number))]
+            const items = ids.map((id) => t.items.find((i) => i.id === id))
+            if (items.includes(undefined)) return `There is no task ${ids.filter((_, n) => !items[n]).map((id) => "T" + id).join(", ")}. Use action "show" to see the list.`
             if (!args.status) return "Give a status: todo, doing, done or blocked."
-            if (args.status === "doing" && item.status !== "doing") {
+            const names = (l) => l.map((i) => "T" + i.id).join(", ")
+            const stuck = []
+            if (args.status === "doing") for (const item of items.filter((i) => i.status !== "doing")) {
               item.attempts = (item.attempts || 0) + 1
-              if (item.attempts > MAX_ATTEMPTS) {
-                const why = item.note
-                item.status = "blocked"
-                addLine(p.lessons, `# Lessons: ${p.name}\n(newest last - what failed and why, so it is not repeated)`,
-                  `- ${today()}: "${oneLine(item.text, 150)}" failed ${MAX_ATTEMPTS} times${why ? `; last note: ${oneLine(why, 220)}` : ""}`, 60)
-                item.note = `tried ${MAX_ATTEMPTS} times without passing - needs the user's decision`
-                saveTasks(p, t); refresh(ctxT); touched()
-                return `T${item.id} has already been tried ${MAX_ATTEMPTS} times, so it is now BLOCKED. Do not try again. ` +
-                  "Tell the user in plain words what keeps failing and offer 2-3 options to choose from."
-              }
+              if (item.attempts <= MAX_ATTEMPTS) continue
+              const why = item.note
+              item.status = "blocked"
+              addLine(p.lessons, `# Lessons: ${p.name}\n(newest last - what failed and why, so it is not repeated)`,
+                `- ${today()}: "${oneLine(item.text, 150)}" failed ${MAX_ATTEMPTS} times${why ? `; last note: ${oneLine(why, 220)}` : ""}`, 60)
+              item.note = `tried ${MAX_ATTEMPTS} times without passing - needs the user's decision`
+              stuck.push(item)
             }
-            if (args.status === "done" && !(args.note || "").trim()) return "To mark a task done, add a note with the evidence (for example: 'checker PASS - ran the program, the button works')."
-            // A part of a bigger job that a builder changed needs a checker PASS after the last change.
-            if (args.status === "done" && t.items.length >= CHECKED_JOB_SIZE && item.built && !item.checked) {
-              return `T${item.id} was changed by a builder but no checker PASS came after the last change, so it is not marked done. ` +
-                "Send the checker first (load the verify skill): the user's words for this task, its acceptance checks, the files and the check commands."
+            if (args.status === "done" && !(args.note || "").trim()) return "To mark a task done, add a note with the evidence (for example: 'ran it with the user's example: prints 12.50')."
+            // A part of a bigger job that a builder made was not seen by the main chat: it needs a checker PASS after the last builder.
+            const unseen = args.status === "done" && t.items.length >= CHECKED_JOB_SIZE ? items.filter((i) => i.built && !i.checked) : []
+            if (unseen.length) {
+              return `${names(unseen)} was made by a builder and no checker PASS came after it, so it is not marked done. ` +
+                "Send the checker first: the user's words for this part, the files, how to run it and what has been proven so far."
             }
+            const last = args.status === "done" && !t.items.some((i) => !items.includes(i) && (i.status === "todo" || i.status === "doing"))
             // Before the last task is closed: wishes that never became a task are shown once more.
-            if (args.status === "done" && !t.wishesAsked && !t.items.some((i) => i !== item && (i.status === "todo" || i.status === "doing"))) {
+            if (last && !t.wishesAsked) {
               const loose = looseWishes(t)
               if (loose.length) {
                 t.wishesAsked = true
                 saveTasks(p, t)
-                return `Not marked done yet: T${item.id} is the last open task, but these parts of the user's request are in no task:\n` + loose.map((l) => "- " + oneLine(l, 220)).join("\n") +
-                  "\nCompare each with the result. Not done or not checked: add a task for it now. If all are met or only background, mark this task done again and it is accepted. Tell the user about any you leave out."
+                return `Not marked done yet: ${names(items)} would close the list (the last open task), but these parts of the user's request are in no task:\n` + loose.map((l) => "- " + oneLine(l, 220)).join("\n") +
+                  "\nCompare each with the result. Not done or not checked: add a task for it now. If all are met or only background, mark it done again and it is accepted. Tell the user about any you leave out."
               }
             }
-            item.status = args.status
-            if (args.note !== undefined) item.note = oneLine(args.note, 300)
-            item.at = stamp()
-            msg = `T${item.id} is now ${item.status}.`
+            const moved = items.filter((i) => !stuck.includes(i))
+            for (const item of moved) {
+              item.status = args.status
+              if (args.note !== undefined) item.note = oneLine(args.note, 300)
+              item.at = stamp()
+            }
             const left = t.items.filter((i) => i.status === "todo" || i.status === "doing").length
-            msg += left ? ` ${left} task(s) still open.` : " No open tasks left: check the user's request word for word once more, then report to the user."
+            if (moved.length) msg = `${names(moved)} ${moved.length > 1 ? "are" : "is"} now ${args.status}. `
+            if (stuck.length) msg += `${names(stuck)} ${stuck.length > 1 ? "have" : "has"} already been tried ${MAX_ATTEMPTS} times and is now BLOCKED. Do not try again. ` +
+              "Tell the user in plain words what keeps failing and offer 2-3 options to choose from. "
+            msg += left ? `${left} task(s) still open.` : "No open tasks left."
+            // The last look, against the user's own words: "finished" was said too early in one of five test jobs, with and without a checker.
+            if (last && t.request) {
+              saveTasks(p, t); autoProjectMemory(p, t); saveTasks(p, t); touched()
+              return msg + "\n\nBefore you answer: go through the user's words below once more, sentence by sentence, and the rules in the project's own documents. " +
+                "For each: which command or look proved it? Not proven: prove it now. Wrong or missing: fix it now. What stays open, you tell the user.\n<user-request>\n" + clip(t.request, LIMIT.request, p.tasksView) + "\n</user-request>" +
+                ((t.later || []).length ? "\nSaid later (the newest wins):\n" + t.later.map((x) => "- " + x.text).join("\n") : "")
+            }
           } else if (args.action === "clear_done") {
             const done = t.items.filter((i) => i.status === "done")
             if (done.length) append(p.folder + "/tasks-done.md", done.map((i) => `- [x] ${i.at} T${i.id} ${i.text} -- ${i.note}`).join("\n") + "\n")
@@ -1835,7 +1888,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           if (args.action !== "show") autoProjectMemory(p, t)
           saveTasks(p, t)
           if (args.action !== "show") { refresh(ctxT); touched() }
-          return (msg ? msg + "\n\n" : "") + renderTasks(p, t, args.action === "show")
+          return (msg ? msg + "\n\n" : "") + renderTasks(p, t, args.action === "show", args.action !== "show")   // the request is not repeated in every answer
         },
       }),
 
@@ -1889,12 +1942,14 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       page_check: tool({
         description: "Open a web page (an .html file or a URL) in a hidden browser and report: did it load, uncaught errors, console errors, " +
           "failed downloads, and the results of your JavaScript checks. The browser is always closed afterwards. This is the ONLY way to run a " +
-          "browser. Use it at most once per fix, after the syntax check passes. It cannot tell how the page looks: that is for the user to judge.",
+          "browser; use it after the syntax check passes. With `screenshot` you can look at the page afterwards.",
         args: {
           target: z.string().describe("full path of the .html file, or a URL"),
           wait: z.number().optional().describe("seconds to let the page run after loading (default 10, at most 1800: use a long one only when the task is that it keeps running)"),
           until: z.string().optional().describe("instead of wait: JavaScript that becomes true when the page is ready, e.g. window.ready === true"),
-          checks: z.array(z.string()).optional().describe("JavaScript expressions to evaluate at the end, one after the other, e.g. document.querySelectorAll('.card').length. An async function that clicks and types is fine: return only the values you need, a long answer is cut."),
+          checks: z.array(z.string()).optional().describe("JavaScript expressions to evaluate at the end, one after the other, e.g. document.querySelectorAll('.card').length. Return only the values you need, a long answer is cut. " +
+            "Like a real user (real mouse and keys): await click('button.add'), await type('#name', 'Ann') (replaces what is in the field), await press('Enter'). A check that is just reload() loads the page again, for example to see that data was kept."),
+          size: z.string().optional().describe("window size, e.g. 375x700 for a phone (default 800x450)"),
           limit: z.number().optional().describe("seconds the whole run may take (default 90, or longer when wait is longer; at most 1800). Raise it when your checks themselves take long."),
           screenshot: z.string().optional().describe("path for a .png - only if someone will really look at it"),
         },
@@ -1907,6 +1962,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
           else if (args.wait !== undefined) a.push("--wait", String(Math.max(0, Math.min(1800, Number(args.wait) || 0))))
           const limit = Math.min(1900, Math.max(90, Number(args.limit) || 0, args.until ? 0 : (Number(args.wait) || 0) + 60))
           a.push("--timeout", String(limit))
+          if (/^\d{2,4}x\d{2,4}$/.test(args.size || "")) a.push("--size", args.size)
           for (const e of args.checks || []) a.push("--eval", String(e))
           if (args.screenshot) a.push("--shot", path.resolve(dir, realPath(String(args.screenshot))))
           log(`page_check ${win(target)}`)

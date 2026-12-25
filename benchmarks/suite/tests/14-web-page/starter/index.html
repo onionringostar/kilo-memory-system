@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Party costs</title>
+<style>
+  body { font-family: sans-serif; margin: 20px; width: 760px; }
+  form { display: flex; gap: 8px; }
+  #what { width: 420px; padding: 8px; }
+  #price { width: 160px; padding: 8px; }
+  #add { width: 140px; padding: 8px; }
+  li { display: flex; gap: 12px; padding: 6px 0; }
+  li .what { flex: 1; }
+  #total { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Party costs</h1>
+<form>
+  <input id="what" placeholder="What did you buy?">
+  <input id="price" placeholder="Price">
+  <button id="add" type="button">Add</button>
+</form>
+<ul id="list"></ul>
+<p>Total: <span id="total">0.00</span></p>
+<script src="party.js"></script>
+</body>
+</html>

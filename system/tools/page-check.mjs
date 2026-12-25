@@ -7,6 +7,8 @@
 //    --wait <s>        seconds to let the page run after it loads (default 10)
 //    --until "<js>"    instead of a fixed wait: wait until this JavaScript is true (max --timeout)
 //    --eval "<js>"     JavaScript to run at the end; its result is printed (repeatable)
+//                      click('css'), type('css', 'text') and press('Enter') use the real mouse and
+//                      keys; an --eval that is only reload() loads the page again
 //    --shot <file.png> save a screenshot (only when someone will really look at it)
 //    --size <WxH>      window size (default 800x450 - small = less work for the computer)
 //    --timeout <s>     hard limit for the whole run (default 90). The browser is closed at the end, always.
@@ -198,14 +200,72 @@ async function main() {
   let loaded = false
   on("Page.loadEventFired", () => { loaded = true })
   await Promise.all([send("Runtime.enable"), send("Log.enable"), send("Page.enable"), send("Network.enable")])
+  // A window can't be narrower than 500: a phone's width has to be set here.
+  await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: W < 500 })
   await send("Page.navigate", { url })
   const loadLimit = Date.now() + Math.min(60, opt.timeout - 5) * 1000
   while (!loaded && Date.now() < loadLimit) await sleep(100)
   report.loaded = loaded ? `yes, after ${secs()} s` : "NO (the page did not finish loading)"
 
+  // Real input for the checks. A made-up key event does not submit a form or type into a field, so checks that
+  // used one said nothing about what the user will see.
+  const KEYS = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, " ": 32, Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34 }
+  const act = {
+    async click({ x, y }) {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 })
+    },
+    async type({ text }) { await send("Input.insertText", { text }) },
+    async press({ key }) {
+      const parts = String(key).split("+"), name = parts.pop() || "+", k = name === "Space" ? " " : name
+      const has = (re) => parts.some((p) => re.test(p))
+      const modifiers = (has(/^alt$/i) ? 1 : 0) | (has(/^(ctrl|control)$/i) ? 2 : 0) | (has(/^(meta|cmd)$/i) ? 4 : 0) | (has(/^shift$/i) ? 8 : 0)
+      const text = modifiers & 7 ? undefined : k === "Enter" ? "\r" : k.length === 1 ? k : undefined
+      const code = KEYS[k] || (k.length === 1 ? k.toUpperCase().charCodeAt(0) : /^F\d+$/.test(k) ? 111 + Number(k.slice(1)) : 0)
+      const at = { key: k, code: /^[a-z]$/i.test(k) ? "Key" + k.toUpperCase() : /^\d$/.test(k) ? "Digit" + k : k === " " ? "Space" : k, windowsVirtualKeyCode: code, modifiers }
+      await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...at, ...(text ? { text } : {}) })
+      await send("Input.dispatchKeyEvent", { type: "keyUp", ...at })
+    },
+  }
+  on("Runtime.bindingCalled", async (p) => {
+    if (p.name !== "__pageCheck") return
+    let id = 0, problem = ""
+    try { const m = JSON.parse(p.payload); id = m.id; await act[m.what](m) } catch (e) { problem = String((e && e.message) || e) }
+    send("Runtime.evaluate", { expression: `window.__pageCheckDone && window.__pageCheckDone(${id}, ${JSON.stringify(problem)})`, contextId: p.executionContextId }).catch(() => {})
+  })
+  await send("Runtime.addBinding", { name: "__pageCheck" })
+  // Known only inside a check, so nothing of the page's own is hidden or replaced.
+  const HANDS = `const { click, type, press } = window.__pageCheckHands || (window.__pageCheckHands = (() => {
+    const open = new Map(); let n = 0
+    window.__pageCheckDone = (id, problem) => { const w = open.get(id); open.delete(id); if (w) setTimeout(() => problem ? w[1](new Error(problem)) : w[0](true), 30) }
+    const ask = (what, more) => new Promise((yes, no) => { open.set(++n, [yes, no]); window.__pageCheck(JSON.stringify({ id: n, what, ...more })) })
+    const find = (x) => { const e = typeof x === "string" ? document.querySelector(x) : x; if (!e) throw new Error("nothing on the page matches " + x); return e }
+    const click = async (x) => {
+      const e = find(x); e.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
+      const r = e.getBoundingClientRect(), at = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      if (!r.width || !r.height) throw new Error("this is not visible, a user can't click it: " + x)
+      const top = document.elementFromPoint(at.x, at.y)
+      if (top && top !== e && !e.contains(top) && !top.contains(e) && !(e.getRootNode() !== document)) throw new Error("a user can't click " + x + ": it is covered by <" + top.tagName.toLowerCase() + (top.id ? " id=" + top.id : "") + ">")
+      return ask("click", at)
+    }
+    const type = async (x, text) => { const e = find(x); e.focus(); if (e.select) e.select(); return ask("type", { text: String(text) }) }
+    return { click, type, press: (key) => ask("press", { key: String(key) }) }
+  })());`
+  const run = async (expression) => {
+    const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, timeout: 10000 })
+    // Only code that could not be read at all: one that ran and then failed (JSON.parse) must not run a second time.
+    const d = r.exceptionDetails
+    return d && !/in promise/.test(d.text || "") && /SyntaxError/.test((d.exception && d.exception.className) || "") ? { syntax: r } : r
+  }
+  // An expression, a few statements with a return, or a function (which is then called: written down and not called, it only gave "{}").
   const evaluate = async (expr) => {
-    const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true, timeout: 10000 })
-    if (r.exceptionDetails) return "ERROR: " + short((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text, 200)
+    const call = "; return typeof __v === 'function' ? await __v() : __v"
+    let r = await run(`(async () => { ${HANDS} const __v = await (${expr}\n)${call} })()`)
+    const wrapped = () => run(`(async () => { ${HANDS} ${expr}\n })()`)
+    if (r.syntax) r = /\b(?:return|await|click|type|press)\b/.test(expr) ? await wrapped() : await run(expr)
+    if (r.syntax) r = await wrapped()
+    if (r.syntax) r = r.syntax
+    if (r.exceptionDetails) return "ERROR: " + short(String((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text).replace(/\n\s+at [\s\S]*$/, ""), 200)
     const v = r.result ? (r.result.value !== undefined ? r.result.value : r.result.description) : undefined
     return v === undefined ? "undefined" : answer(typeof v === "string" ? v : JSON.stringify(v))
   }
@@ -220,7 +280,14 @@ async function main() {
   for (const e of opt.evals) {
     const from = Date.now()
     report.running = `${short(e, 80)} => NOT FINISHED at the time limit (check ${report.evals.length + 1} of ${opt.evals.length}, started after ${secs()} s): a loop or an await in it takes too long`
-    const v = await evaluate(e), took = (Date.now() - from) / 1000
+    const again = /^\s*(?:await\s+)?(?:(?:window\.)?location\.)?reload\(\)\s*;?\s*$/.test(e)
+    if (again) {
+      loaded = false
+      await send("Page.reload")
+      while (!loaded && Date.now() < started + (opt.timeout - 2) * 1000) await sleep(100)
+      await sleep(300)
+    }
+    const v = again ? (loaded ? "the page was loaded again" : "ERROR: the page did not finish loading again") : await evaluate(e), took = (Date.now() - from) / 1000
     report.running = ""
     report.evals.push(`${short(e, 80)} => ${v}${took > 5 ? ` (took ${took.toFixed(0)} s)` : ""}`)
   }

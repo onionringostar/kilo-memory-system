@@ -1,0 +1,1 @@
+export default text => { const n = (text.match(/(?<![\w.])-?\d+(\.\d+)?/g) || []).map(Number); return n.length ? `count ${n.length}, sum ${+n.reduce((a, b) => a + b, 0).toFixed(6)}, smallest ${Math.min(...n)}, biggest ${Math.max(...n)}` : "no numbers" }
