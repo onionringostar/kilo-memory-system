@@ -802,6 +802,16 @@ console.log("The main chat works itself")
   await said("Check this project for mistakes", "look"); sessions.look = {}
   const no = await edit("look")
   ok(/asks for an answer/.test(no) && await edit("look") === "", "asked only to look, the first change is refused, once")
+  sessions.lim = {}
+  await said("Please write tests for hours.js. The code itself is right, please don't change it.", "lim")
+  ok(await edit("lim") === "", "a limit (\"don't change it\") in a request for work is not taken for a wish to only look")
+  sessions.slow = {}; await said("Translate this script to another language", "slow")
+  await tasks({ action: "add", items: ["translate it"] })
+  const step = async () => { const o = { output: "x" }; await k["tool.execute.after"]({ sessionID: "slow", tool: "bash", callID: "b", args: { command: "node probe.js" } }, o); return o.output }
+  const outs = []; for (let n = 0; n < 45; n++) outs.push(await step())
+  ok(outs.map((o, n) => /simple version that runs/.test(o) ? n + 1 : 0).filter(Boolean).join() === "20,40", "preparing without end: it is asked for a first simple version")
+  await said("go on", "slow"); await wait(20); fs.writeFileSync(path.join(dir3, "made-by-a-script.js"), "1"); let more = ""; for (let n = 0; n < 25; n++) more += await step()
+  ok(!/simple version/.test(more), "...not once something exists")
   await said("ok, fix it", "look")
   ok(await edit("look") === "", "...and a go-ahead opens it")
 }

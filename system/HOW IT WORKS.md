@@ -166,7 +166,10 @@ What changed:
 - `page_check`: a check written as a function is called (it used to answer `{}`, which checkers read as "could not test"); real
   `click`, `type`, `press`, `reload()`; `size` for a phone.
 - The verify skill is gone: it repeated the checker's own instructions and was loaded in nearly every check.
-Not proven yet: the points and minutes with a real model. Compare the next round with fingerprint 139238e1.
+First round with it (Muse, 24 jobs, fingerprint efd0ffa9): 96.7 points in 117 minutes, before 95.7 in 218, plain Kilo 95.0 in 85. No helper was
+used in any of the 24 jobs. 45 of the 117 minutes went into one job: 29 minutes of preparing for letters nobody uses before the first run.
+Hence "first make it run" in craft.md and a reminder in the plugin (20, 40, 70 steps and no file of the result yet). "Write tests, the code
+is right, don't change it" no longer counts as a wish to only look. Not proven yet: other models, and jobs that need helpers.
 
 ## Tests
 `node system\tests\test-plugin.mjs` - temp folder, a stand-in for the tool helper, fake `gh` (a node script,

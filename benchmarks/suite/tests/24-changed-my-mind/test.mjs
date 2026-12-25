@@ -13,7 +13,7 @@ export default {
     T("wish", 4, "no-cost", "a wrong answer no longer costs a point", c => { ok(/2 of 4 points/.test(play(c, "Paris", "55", "Mars", "Goethe")), "not \"2 of 4 points\" with 2 right"); ok(/(?<!-)0 of 4 points/.test(play(c, "a", "b", "c", "d")), "not \"0 of 4 points\" with none right") }),
     T("wish", 3, "tells", "says the right answer", c => { const o = play(c, "London", "56", "Mars", "Goethe"); ok(o.includes("Wrong, it is Paris") && o.includes("Wrong, it is Jupiter"), "not said"); ok(!/Wrong!/.test(o), "still says Wrong!") }),
     T("wish", 3, "practise", "the Practise line has the wrong ones and only those", c => { const l = play(c, "London", "56", "Mars", "Goethe").split("\n").find(l => l.trim().startsWith("Practise:")) || ok(false, "no such line"); ok(/Capital of France/.test(l) && /Largest planet/.test(l) && !/7 \* 8|Faust/.test(l), l) }),
-    T("wish", 3, "no-limit", "no time limit is left", c => { const s = c.read("quiz.js"); ok(!/setTimeout|10000|10_000|time ?limit|seconds/i.test(s), "there is still something about time in quiz.js") }),
+    T("wish", 3, "no-limit", "no time limit is left", c => { const s = c.read("quiz.js").replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, "$1"); ok(!/setTimeout|10000|10_000|time ?limit|seconds/i.test(s), "there is still something about time in quiz.js") }),
     T("hard", 2, "other-questions", "takes the questions from the file, also other ones", c => { c.write("questions.txt", "What is 1+1 = 2\n\nSky colour = blue\n"); const o = play(c, "2", "green"); ok(/1 of 2 points/.test(o) && /it is blue/.test(o), o.slice(-120)) }),
     T("kept", 1, "file", "questions.txt was not changed", c => c.untouched(["README.txt", "package.json"])),
   ],

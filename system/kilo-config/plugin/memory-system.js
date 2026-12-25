@@ -303,6 +303,21 @@ function projectSize(dir) {
   }
   return { files, code }
 }
+// Was anything but notes written in this folder since then, by whatever means? (In a very big folder: "yes", so nobody is bothered.)
+function changedSince(dir, when) {
+  const todo = [dir]
+  for (let seen = 0; todo.length;) {
+    const d = todo.shift()
+    let list = []
+    try { list = fs.readdirSync(d, { withFileTypes: true }) } catch {}
+    for (const e of list) {
+      if (++seen > 5000) return true
+      if (e.isDirectory()) { if (!/^(\.git|node_modules|__pycache__|\.venv|venv)$/i.test(e.name)) todo.push(d + "/" + e.name) }
+      else if (!DOC_FILE_RE.test(e.name)) { try { if (fs.statSync(d + "/" + e.name).mtimeMs > when) return true } catch {} }
+    }
+  }
+  return false
+}
 // Parts of the user's request that no task mentions. (Seen: only the seven numbered goals became tasks, and "use the
 // models and animations in Models" was lost.) Plain word matching, so it can list a line too many: the model decides.
 const ASKS_RE = /\b(?:must|should|shall|need\w*|want\w*|make|making|use|using|add|include|keep|build|write|put|list|show|allow|support|create|save|only|never|don'?t|do not|no|without|every|each|all|at least|at most|exactly)\b/i
@@ -981,6 +996,16 @@ const server = async (ctx) => {
     if (READ_TOOLS.has(tool)) return true
     return tool === "bash" && !!args && typeof args.command === "string" && READ_ONLY_CMD_RE.test(args.command)
   }
+  // Preparing without end. (Seen: 29 of 45 minutes, 70 calls, on tables for letters nobody in the data uses, before the program
+  // ran for the first time. The first run then showed two ordinary faults within a minute.) Scratch files don't count.
+  const START_LATE = [20, 40, 70]
+  const lateNudge = (s) => {
+    if (isHelperSession(s) || s.reportOnly || looksForCause({ brief: s.request }) || !openTasks(project).length) return ""
+    const n = (s.toolsTotal || 0) - (s.toolsAtRequest || 0)
+    if (!START_LATE.includes(n) || changedSince(project.dir, s.requestAt || 0)) return ""
+    return `\n\n[Memory System: ${n} steps and nothing of the result exists in the project folder yet. Make a simple version that runs on the user's own data now, and compare its result. ` +
+      "What is still wrong shows by itself then. Rare cases come after that, and only those the user could really meet.]"
+  }
   const noChangeNudge = (s, id, tool) => {
     if (s.agent !== "builder" || EDIT_TOOLS.has(tool)) return ""
     const changed = sessionEdits.get(id) || new Set()
@@ -1223,11 +1248,15 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       s.nudges = 0; s.aborted = false; s.compactedRun = false; s.nudgedCompaction = false; s.toolsSinceCompact = 0
       s.todos = []; s.lastText = ""; s.thoughtTooLong = false; s.tasksTouched = false; s.waitingBg = 0
       if (text) {
-        s.request = text; s.lookRefused = false
+        s.request = text; s.lookRefused = false; s.toolsAtRequest = s.toolsTotal || 0; s.requestAt = Date.now()
         if (!isHelperSession(s)) keepLaterWords(text)
-        const saysNoChanges = /\b(report only|only report|just report|just (look|check|review)|do not (change|fix|edit|touch|modify)|don'?t (change|fix|edit|touch|modify)|without (changing|fixing|editing)|no changes|read[- ]only)\b/i.test(text)
-        s.reportOnly = saysNoChanges || (/^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text) &&
-          !/\b(fix|change|add|build|make|implement|update|remove|create|install|set ?up)\b/i.test(text))
+        // Asked only to look? "Don't change the tests" in a request for work is a limit, not a wish for a report. (Seen: "write
+        // tests ..., the code is right, please don't change it" was taken for one.)
+        const DO = "(?:change|fix|edit|touch|modify|repair|alter)", LEAVE = `(?:do not|don'?t|never|without) ${DO.slice(0, -1)}|changing|fixing|editing|touching|modifying)`
+        const onlyLook = new RegExp(`\\b(?:report only|only report|just report|(?:only|just) tell me|just (?:look|check|review)|read[- ]only|no changes|change nothing|${LEAVE} (?:a thing|anything|any files?|any code|my (?:files|code|project))(?! (?:else|other|in|on|about|outside|except|besides|apart)\\b))`, "i").test(text)
+        const rest = text.replace(new RegExp(`\\b${LEAVE}\\b[^.,;!?\\n]*`, "gi"), " ")
+        const work = /\b(?:fix|repair|change|add|build|make|write|create|implement|update|remove|install|set ?up|translate|convert|must|should|needs? to)\b/i.test(rest)
+        s.reportOnly = onlyLook || (!work && /^\s*(please\s+)?(check|audit|review|explain|compare|tell me|what|why|how|is|are|does|do|can|could|show|list|report|look)\b/i.test(text))
       }
       if (text && text.length >= 500 && !isHelperSession(s)) write(project.request, `Saved ${stamp()}\n\n${text}\n`)
     }),
@@ -1403,6 +1432,8 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
         // A builder that only looks around runs out of steps with nothing to show (seen: 50 steps of reading,
         // then the same again after a re-send). Remind it, inside its own chat, to start changing things.
         if (ranSomething && helperChat) saveProgress(input.sessionID)
+        const late = lateNudge(s)
+        if (late && output && typeof output.output === "string") { output.output += late; log("nothing of the result exists yet after many steps: asked for a first simple version") }
         const nudge = noChangeNudge(s, input.sessionID, input.tool)
         if (nudge && output && typeof output.output === "string") { output.output += nudge; log(`builder kept looking without changing anything (${s.toolsTotal} tool calls): reminded it`) }
       }
