@@ -33,7 +33,7 @@ Handy phrases:
 | Coordinator | Does small and medium jobs itself; plans big ones and sends helpers. The only one you talk to | Yes | 200 |
 | Researcher | Investigates, reads, searches, reviews | No | 60 |
 | Builder | Makes one part of a big job and tests it | Yes | 250 (safety net) |
-| Checker | Verifies against your words, PASS/FAIL with evidence | No; only where a mistake is costly or easy to miss | 60 |
+| Checker | A second look, only where a mistake is costly or easy to miss. PASS/FAIL with evidence | No | 60 |
 
 There is also **Solo** (simple mode): one assistant that does the work itself. Start AI picks it
 automatically for models marked `"mode": "simple"` in `settings\models.json` (smaller models are bad at
