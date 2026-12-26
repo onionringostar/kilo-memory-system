@@ -44,6 +44,29 @@ function Get-ModelId($m) {
     return $m.repo
 }
 
+# Pictures (screenshots): Unsloth guesses whether the model's picture reader fits on the graphics card, guesses too
+# carefully, and then runs it on the processor. One screenshot can then take over a minute in which nothing seems to
+# happen. The model server writes the real numbers in its log at every start, so the last start of this same model at this
+# same context tells whether it fits. True only if at least 1 GB of the card stays free, so text never gets slower for it.
+# No log yet (first start), or it doesn't fit: false, and Unsloth decides like before.
+function Test-PicturesFitOnCard($m, [string]$logDir = (Join-Path $env:USERPROFILE ".unsloth\studio\logs\llama-server")) {
+    try {
+        if (-not $m.vision -or -not $m.repo) { return $false }
+        if (@($m.extra) -match '^--(no-)?mmproj') { return $false }      # set by hand in models.json: leave it alone
+        $folder = "models--" + ($m.repo -replace '/', '--') + "\"
+        foreach ($f in @(Get-ChildItem $logDir -Filter "llama-*.log" -ErrorAction Stop | Sort-Object LastWriteTime -Descending)) {
+            $head = (Get-Content $f.FullName -TotalCount 600 -ErrorAction SilentlyContinue) -join "`n"
+            if (-not $head.Contains($folder)) { continue }
+            if ($head -notmatch 'llama_context: n_ctx\s+= (\d+)' -or [int]$Matches[1] -ne [int]$m.context) { continue }
+            if ($head -notmatch 'memory usage of mmproj is ([\d.]+) MiB') { continue }
+            $need = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
+            if ($head -notmatch 'will leave (\d+) >= \d+ MiB of free device memory, no changes needed') { return $false }
+            return (([int]$Matches[1] - $need) -ge 1024)
+        }
+    } catch {}
+    return $false
+}
+
 # Writes kilo.json: the model servers (Unsloth, and NInfer if a model uses it), every model from
 # models.json, which model is active, and which agent opens by default (coordinator for "team"
 # models, solo for "simple" ones). $activeVision: what the running server says (overrides models.json).

@@ -45,6 +45,10 @@ through two plugin tools.
   `--reasoning-loop conclude`, `--thinking-budget-message`, `--default-reasoning-effort medium`.
 - After a model loads, Start AI sends one tool-call request (thinking off) and warns if no tool call comes
   back; picture support and context are taken from the server's /v1/props when it reports them.
+- Pictures: Unsloth often puts the picture reader (mmproj) on the processor although it fits on the card; one screenshot
+  then took 77 s instead of 3-4 s (Muse, 2026-12-26), shown in Kilo as "considering next steps". start-ai.ps1 adds
+  --mmproj-offload when the model's last llama-server log (same context) shows 1 GB would stay free (Test-PicturesFitOnCard
+  in models.ps1). It works from a model's second start on. An mmproj flag in "extra" in models.json wins.
 - add-model.ps1 reads the Hugging Face model page: chat template (tool support -> warn/refuse, thinking),
   mmproj (vision), context_length (cap), and writes default extras (team: --parallel 2 --cache-ram 4096;
   simple: --cache-ram 2048; "-A3B" MoE: --moe-cache-mib 0) and thinking_budget 2048.

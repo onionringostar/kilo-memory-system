@@ -344,6 +344,8 @@ $runArgs = @("run", "--model", $m.repo)
 if ($m.variant) { $runArgs += @("--gguf-variant", $m.variant) }
 $runArgs += @("--context-length", "$([int]$m.context)", "--port", "$port", "--disable-tools", "--api-only")
 if ($m.extra) { $runArgs += @($m.extra) }
+# Screenshots are read on the graphics card when there is room (seconds instead of over a minute each).
+if (Test-PicturesFitOnCard $m) { $runArgs += "--mmproj-offload" }
 # Against overthinking: a hard cap on the model's thinking (tokens), unless "extra" already sets one.
 if ($m.thinking_budget -and -not (@($m.extra) -contains "--reasoning-budget")) { $runArgs += @("--reasoning-budget", "$([int]$m.thinking_budget)") }
 # When the cap is reached the model is stopped in the middle of a sentence and used to work the same thing out again in
