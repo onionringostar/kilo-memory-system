@@ -666,6 +666,7 @@ const CUT_CHUNK = 6
 // If that does not happen (compaction switched off), HARD_LIMIT still keeps every request inside the model's window.
 const CUT_MOVES = 4, CUT_SPAN = 8
 const HARD_LIMIT = 0.85
+const SUMMARY_TOKENS = 6000            // thinking and text together; good summaries used 700 to 3,000
 // The same goes for a cut that leaves the chat nearly as big as before: the next one buys a few steps at most and costs
 // a full re-read (some models can't reuse their cache after a change further back). If shortening results can't get the
 // chat below CUT_ENOUGH of the budget, that cut is the last one: the chat grows, cached, until it is summarised.
@@ -1340,6 +1341,16 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       s.systemChars = (output.system || []).reduce((n, x) => n + String(x || "").length, 0)
     }),
 
+    // A summary is copying work, not thinking work. One model thought for 5 minutes until its whole answer space was used up,
+    // wrote no summary, and Kilo started over (the server's own cap on thinking does not work for every model). So a
+    // summary gets little thinking and a small answer space: if it still runs away, that costs a minute or two.
+    "chat.params": safe("chat.params", async (input, output) => {
+      const agent = input && (typeof input.agent === "string" ? input.agent : (input.agent || {}).name)
+      if (agent !== "compaction" || !output) return
+      output.maxOutputTokens = Math.min(output.maxOutputTokens || SUMMARY_TOKENS, SUMMARY_TOKENS)
+      output.options = { ...(output.options || {}), reasoningEffort: "low" }
+    }),
+
     "experimental.chat.messages.transform": safe("messages.transform", async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
       // Kilo calls this hook with an EMPTY input (checked on 7.8.40): the chat's id is only in the messages. Without
@@ -1615,7 +1626,8 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       }
       if (t === "message.updated") {
         const info = event.properties.info || {}
-        if (info.role === "assistant" && info.finish === "length" && info.time && info.time.completed && !S(id).thoughtTooLong) {
+        if (info.summary) { if (info.finish === "length" && !S(id).summaryCut) { S(id).summaryCut = true; log("a summary ran out of space before it was finished: Kilo tries again") } else if (info.finish === "stop") S(id).summaryCut = false }
+        else if (info.role === "assistant" && info.finish === "length" && info.time && info.time.completed && !S(id).thoughtTooLong) {
           S(id).thoughtTooLong = true; log("model ran out of output while thinking")
         }
         if (info.role === "assistant" && info.error) {

@@ -30,4 +30,6 @@
 - Compiled code: build early, fix what the compiler reports, first error first.
 - Things that depend on each other are really connected: a total comes from its items, a screen from the saved data, a part from what drives it, never from a second copy.
 
+**Calculate with a command, never in your head.** Sums, differences, addresses in hex, dates, sizes: one short command each, before you build on the number. When a later result does not fit, check your own earlier numbers first.
+
 **Write conclusions down.** Older thinking and results are removed when a chat grows. When you have worked something out, say it in one line of normal text ("Cause: ... in file:line"), then act on it.

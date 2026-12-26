@@ -280,6 +280,16 @@ await reply("s1", "## Goal\nBuild the recipe app and then some more so that it i
 await h.event({ event: { type: "session.compacted", properties: { sessionID: "s1" } } })
 ok(/Build the recipe app/.test(read(`${P}/handoff.md`)), "the compaction summary is saved automatically")
 
+{
+  const a = { options: { reasoningEffort: "high", top_k: 64 }, maxOutputTokens: 16384 }, b = structuredClone(a)
+  await h["chat.params"]({ sessionID: "s1", agent: "compaction" }, a); await h["chat.params"]({ sessionID: "s1", agent: "coordinator" }, b)
+  ok(a.options.reasoningEffort === "low" && a.options.top_k === 64 && a.maxOutputTokens === 6000, "a summary gets little thinking and a small answer space")
+  ok(b.options.reasoningEffort === "high" && b.maxOutputTokens === 16384, "...normal work keeps the user's settings")
+  const lines = () => (read(`${HOME}/system/plugin-log.txt`).match(/ran out of output while thinking/g) || []).length, n = lines()
+  await h.event({ event: { type: "message.updated", properties: { info: { id: "sx", sessionID: "s1", role: "assistant", summary: true, finish: "length", time: { completed: 1 } } } } })
+  ok(lines() === n, "a summary that ran out of space is not taken for the work running out")
+}
+
 console.log("Keeping requests small")
 const mk = (i) => ({ info: { role: "assistant" }, parts: [{ type: "tool", state: { status: "completed", input: { f: i }, output: "y".repeat(11000) + "ERROR at the end" } }] })
 const msgs = [{ info: { role: "user" }, parts: [{ type: "text", text: "audit" }] }]

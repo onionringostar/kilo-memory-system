@@ -142,6 +142,9 @@ Compared with before the audit: input re-read uncached 56 % -> 19 %, helper summ
   (36 and 59 minutes of work); the third was briefed with a theory the second had disproved. Now the plugin keeps
   `reports/<time>-<agent>-unfinished.md` up to date while a helper works (its own short texts, files, commands) and removes it
   when the real report arrives. The stopped call, the main chat's memory block and new helpers' background all point to it.
+- **Summaries that never finished** (2026-12-26). `--reasoning-budget` has no effect on Muse (tested: 300 changes nothing),
+  and one summary thought through all 16,384 tokens in 5.5 minutes, so Kilo started over. The plugin's `chat.params` hook now
+  gives the compaction agent `reasoningEffort: low` and at most 6,000 tokens; normal steps are untouched.
 - **Old pictures and weak cuts** (2026-12-26). Screenshots the AI opened were never removed and not counted: 24 of them
   were over a quarter of one chat, and every re-read looked at all of them again. They now count (1,000 tokens each) and
   go with older results; the user's own attached pictures stay. A cut that leaves the chat above 75% of the budget is
