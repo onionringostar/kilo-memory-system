@@ -299,6 +299,29 @@ const chars = msgs.reduce((n, m) => n + m.parts.reduce((k, p) => k + (p.text || 
 ok(chars / 3.2 < 65536 - 16384 - 7000, `20 big file reads are shrunk to fit the window (about ${Math.round(chars / 3.2)} tokens)`)
 ok(/ERROR at the end/.test(msgs[1].parts[0].state.output), "shortened results keep their ending (errors, test results)")
 ok(msgs[msgs.length - 1].parts[0].state.output.length > 11000, "the newest result is kept whole")
+// a shortened reading says which lines are missing, and only shows whole lines
+{
+  const L = Array.from({ length: 300 }, (_, i) => `${i + 1}: line number ${i + 1} of the file, with some words in it`)
+  const file = "<path>a.txt</path>\n<type>file</type>\n<content>\n" + L.join("\n") + "\n\n(End of file - total 300 lines)\n</content>"
+  const rd = (i) => ({ info: { id: "r" + i, role: "assistant" }, parts: [{ type: "tool", tool: "read", state: { status: "completed", input: { filePath: "a.txt" }, output: file } }] })
+  const run = async (n, sid) => { const m = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "look" }] }]; for (let i = 0; i < n; i++) m.push(rd(i)); await h["experimental.chat.messages.transform"]({ sessionID: sid }, { messages: m }); return m.slice(1).map((x) => x.parts[0].state.output) }
+  for (const [n, sid] of [[14, "rd1"], [120, "rd2"]]) {
+    const out = (await run(n, sid)), cut = out.filter((o) => o !== file)
+    const honest = cut.every((o) => {
+      const [, a, b] = o.match(/lines (\d+) to (\d+) are NOT shown/) || []
+      const shown = o.split("\n").filter((l) => /^\d+: /.test(l))
+      return a && shown.every((l) => L.includes(l)) && shown.length + (b - a + 1) === 300 && !shown.includes(L[a - 1]) && !shown.includes(L[b - 1])
+    })
+    ok(cut.length > 0 && honest, `a shortened file reading names exactly the missing lines and breaks off no line (${cut.length} of ${n}, shortest ${Math.min(...cut.map((o) => o.length))} characters)`)
+    ok(out[n - 1] === file, "...the newest reading stays whole")
+  }
+  const ed = (error) => [{ info: { id: "e", role: "assistant" }, parts: [{ type: "tool", tool: "edit", state: { status: "error", input: {}, error } }] }]
+  const miss = ed("Could not find oldString in the file. It must match exactly."), other = ed("File not found")
+  await h["experimental.chat.messages.transform"]({ sessionID: "ed1" }, { messages: miss }); await h["experimental.chat.messages.transform"]({ sessionID: "ed1" }, { messages: miss })
+  await h["experimental.chat.messages.transform"]({ sessionID: "ed2" }, { messages: other })
+  ok(miss[0].parts[0].state.error.split("[Memory System:").length === 2 && /read just those lines again/.test(miss[0].parts[0].state.error), "an edit that missed says to read those lines again (once)")
+  ok(!/Memory System/.test(other[0].parts[0].state.error), "...other edit errors stay as they are")
+}
 // thinking from older steps is dropped first, the newest steps keep theirs, and the cut stays put
 const step = (i) => ({ info: { id: "m" + i, role: "assistant" }, parts: [{ type: "reasoning", text: "t".repeat(9000) }, { type: "tool", state: { status: "completed", input: { f: i }, output: "small result " + i } }] })
 const small = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "build it" }] }, step(1), step(2)]

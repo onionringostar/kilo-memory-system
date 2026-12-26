@@ -596,6 +596,18 @@ function markCutWrites(messages) {
   return n
 }
 
+// An edit whose old text is not in the file: often the model wrote those lines from memory, because the reading they came from
+// had been shortened. Say what to do, so that it does not doubt the tools or read the whole file again.
+const MISSED_EDIT_RE = /could not find oldString|oldString not found/i
+const MISSED_EDIT_HINT = " [Memory System: the file and the tools are fine, your old text is not what the file says. Parts of older readings are removed " +
+  "from this chat, so don't write them from memory: read just those lines again (offset and limit) and copy them exactly.]"
+function markMissedEdits(messages) {
+  for (const m of messages) for (const p of m.parts || []) {
+    if (p.type !== "tool" || !EDIT_TOOLS.has(p.tool) || !p.state || p.state.status !== "error" || typeof p.state.error !== "string") continue
+    if (MISSED_EDIT_RE.test(p.state.error) && !p.state.error.includes("[Memory System:")) p.state.error += MISSED_EDIT_HINT
+  }
+}
+
 // Kilo's answer to a call that an agent's role does not allow reads like a fault in the setup ("a rule prevents you"). Models
 // then tested the tool again, read the settings, or tried to do the work themselves. Say what it means and what to do next.
 const RULE_RE = /user has specified a rule which prevents you/i
@@ -641,8 +653,21 @@ function shortenOutput(p, bare) {
   const freed = dropPictures(p)
   return freed + shortenText(p, bare)
 }
+// A shortened file reading must not look complete. In one run it broke off in the middle of a line; the model filled in the
+// missing lines from imagination, its edit failed on them, and it blamed the read tool and read the file five more times.
+// So a reading is cut between lines and says which line numbers are missing.
+function shortenReading(o, head, tail) {
+  const a = o.slice(0, o.lastIndexOf("\n", head) + 1), b = o.slice(o.indexOf("\n", o.length - tail) + 1)
+  const from = (a.match(/^\d+(?=: )/gm) || []).pop(), to = (b.match(/^\d+(?=: )/m) || [])[0]
+  if (!from || !to || +to - +from < 2) return ""
+  return a + `...[lines ${+from + 1} to ${+to - 1} are NOT shown: removed to save space. Read them again before you quote or change them, never write them from memory]...\n` + b
+}
 function shortenText(p, bare) {
   const o = p.state.output
+  if (p.tool === "read" && o.length > (bare ? 800 : 1600)) {
+    const cut = shortenReading(o, bare ? 300 : 700, bare ? 300 : 500)
+    if (cut && cut.length < o.length) { p.state.output = cut; return o.length - cut.length }
+  }
   if (bare) {
     if (o.length <= 400) return 0
     p.state.output = o.slice(0, 120) + "\n...[old result removed to save space - run the tool again if you need it]...\n" + o.slice(-120)
@@ -1360,6 +1385,7 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       markStoppedHelpers(output.messages)
       markStoppedCommands(output.messages)
       markRefusals(output.messages, s, isHelperSession(s))
+      markMissedEdits(output.messages)
       if (markCutWrites(output.messages)) log("a write was cut off (too long for one answer): told the model to redo it in pieces")
       const n = shrinkMessages(output.messages, s.systemChars || 20000, s)
       if (s.holdStarted) log("shortening no longer frees enough room: letting this chat be summarised once instead of re-reading it at every step")
