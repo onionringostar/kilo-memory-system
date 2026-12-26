@@ -142,6 +142,10 @@ Compared with before the audit: input re-read uncached 56 % -> 19 %, helper summ
   (36 and 59 minutes of work); the third was briefed with a theory the second had disproved. Now the plugin keeps
   `reports/<time>-<agent>-unfinished.md` up to date while a helper works (its own short texts, files, commands) and removes it
   when the real report arrives. The stopped call, the main chat's memory block and new helpers' background all point to it.
+- **More room, fewer re-reads** (2026-12-26, from 29 real chats). Kilo summarises at the window minus the output limit (49k of 65k,
+  82k of 98k), not at `threshold_percent`; the plugin now uses that room. Models with much room are cut deeper, so less often. The
+  "four cuts in eight steps" rule changed nothing any more and is gone. Qwen 4 on this PC: context 98304, `--ubatch-size 2048`
+  (Unsloth picked 512 or 1024 by itself) and `--fit-target 1536`; without the last two it failed once at this size.
 - **Invented file lines** (2026-12-26). When the plugin shortened an old file reading, it broke off mid-line. The model filled
   in the missing lines from imagination, its edit failed, and it called the read tool "stale". Shortened readings now end on
   a whole line and say which line numbers are missing, and a missed edit is told to read just those lines again.

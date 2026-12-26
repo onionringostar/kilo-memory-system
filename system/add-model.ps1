@@ -76,7 +76,8 @@ try {
     #   --moe-cache-mib 0: for "A3B"-style models, keeps the expert cache from filling your RAM
     $extra = @()
     if ($Mode -eq "team") { $extra += @("--parallel", "2", "--cache-ram", "4096") } else { $extra += @("--cache-ram", "2048") }
-    if ($Repo -match '(?i)-A\d+(\.\d+)?B') { $extra += @("--moe-cache-mib", "0") }
+    #   --ubatch-size 2048: the same models read long chats about 40% faster (measured); Unsloth picks 512 or 1024 by itself
+    if ($Repo -match '(?i)-A\d+(\.\d+)?B') { $extra += @("--moe-cache-mib", "0", "--ubatch-size", "2048") }
     $entry = [ordered]@{ label = $Label; repo = $Repo; variant = $Variant; context = $Context; mode = $Mode; vision = $hasVision; thinking = $thinks; extra = $extra }
     if ($thinks) { $entry.thinking_budget = 4096 }
     # The model maker's recommended sampling settings (temperature etc.) from generation_config.json,

@@ -522,16 +522,16 @@ function windowTokens() {
   return n >= 8192 ? n : 65536
 }
 function outputReserve(w) { return Math.min(16384, Math.floor(w / 4)) }
-// Kilo compacts a chat when a request reaches compaction.threshold_percent (70) of the window. A compaction
-// in a helper costs minutes and loses detail, so requests are kept a little under that point.
-const COMPACT_AT = 0.70
+// Kilo compacts a chat when request + answer reach the window minus the output limit, whatever threshold_percent says
+// (seen in 100 compactions: at 49k of 65k, at 82k of 98k). A compaction in a helper costs minutes and loses detail, so
+// requests are kept a little under that point.
+const compactAt = (w) => Math.min(w - outputReserve(w), Math.floor(w * 0.85))
 const KEEP_THINKING = 2                // the newest assistant messages keep their thinking
 function requestBudgetChars(systemChars, st = {}) {
   const w = windowTokens()
-  const byCompaction = Math.floor(w * (COMPACT_AT - 0.08))
-  const byOutput = w - outputReserve(w)
+  const room = compactAt(w) - Math.floor(w * 0.08)
   const fixed = st.fixedTokens || TOOL_DEFS_TOKENS + Math.ceil((systemChars || 0) / CHARS_PER_TOKEN)
-  return Math.max(12000, (Math.min(byCompaction, byOutput) - fixed) * (st.charsPerToken || CHARS_PER_TOKEN))
+  return Math.max(12000, (room - fixed) * (st.charsPerToken || CHARS_PER_TOKEN))
 }
 // Code and logs measured 2.4-2.9 characters per token, prose 3.3 and more, so one fixed number let 14 of 22
 // builder chats run into a compaction. The model server reports the real size of every request: compare the last
@@ -578,7 +578,12 @@ function partChars(p) {
 // server's prompt cache stays valid. Shortening "just enough" on every request (the old way) changed an early
 // part of the chat each time: in Blitzkrieg run 1, 53% of helper input was re-read uncached and those steps
 // took 2.5x longer.
+// A model with much room is cut deeper (SHRINK_DEEP): each cut then lasts longer, so there are fewer re-reads. SHRINK_KEEP
+// tokens of the chat always stay if that is possible (what a 64k model keeps), so it never costs detail. Replayed on 29
+// real chats with 96k: a quarter fewer tokens read again, the same number of summaries.
 const SHRINK_TO = 0.6
+const SHRINK_DEEP = 0.4
+const SHRINK_KEEP = 14000
 
 // A write or edit that was too long for one answer arrives cut off ("JSON parsing failed") and the model
 // tends to move on without the file. Say so next to the error, every time the chat is sent.
@@ -686,16 +691,12 @@ const KEEP_WHOLE = 5
 const CUT_CHUNK = 6
 // Late in a long chat the cuts free almost nothing: what is left (the calls themselves, short texts, the newest
 // results) can't be cut, so they moved on nearly every request and each move made the server re-read the whole chat
-// (about a minute, 21 times in 31 requests in one helper). When the last CUT_MOVES moves came within CUT_SPAN steps, the cuts
-// stay put instead: the chat grows a little, still cached, reaches Kilo's own compaction point and is summarised ONCE.
-// If that does not happen (compaction switched off), HARD_LIMIT still keeps every request inside the model's window.
-const CUT_MOVES = 4, CUT_SPAN = 8
+// (about a minute, 21 times in 31 requests in one helper). So if shortening results can't get the chat below CUT_ENOUGH of
+// the budget, that cut is the last one: the chat grows, still cached, reaches Kilo's own compaction point and is
+// summarised ONCE. If that does not happen (compaction switched off), HARD_LIMIT keeps every request inside the window.
+const CUT_ENOUGH = 0.75
 const HARD_LIMIT = 0.85
 const SUMMARY_TOKENS = 6000            // thinking and text together; good summaries used 700 to 3,000
-// The same goes for a cut that leaves the chat nearly as big as before: the next one buys a few steps at most and costs
-// a full re-read (some models can't reuse their cache after a change further back). If shortening results can't get the
-// chat below CUT_ENOUGH of the budget, that cut is the last one: the chat grows, cached, until it is summarised.
-const CUT_ENOUGH = 0.75
 function hardLimitChars(systemChars, st) {
   const fixed = st.fixedTokens || TOOL_DEFS_TOKENS + Math.ceil((systemChars || 0) / CHARS_PER_TOKEN)
   return Math.max(12000, (Math.floor(windowTokens() * HARD_LIMIT) - fixed) * (st.charsPerToken || CHARS_PER_TOKEN))
@@ -725,14 +726,9 @@ function shrinkMessages(messages, systemChars, st = {}) {
   // A long chat can reach the point where little is left to cut. Moving the cuts a step on every request would then
   // cost the cache each time for almost nothing: wait until a few messages can go at once, or the chat really is full.
   const worthIt = maxTrim - KEEP_WHOLE - cut.trim >= CUT_CHUNK || maxThink - cut.think >= CUT_CHUNK || total > budgetChars * 1.05
-  const step = assistants.length, moves = st.cutMoves || []
   st.holdStarted = false
-  if (total > budgetChars && worthIt && !st.holdCuts && moves.length >= CUT_MOVES && step - moves[moves.length - CUT_MOVES] <= CUT_SPAN) {
-    st.holdCuts = true
-    st.holdStarted = true
-  }
   if (total > budgetChars && worthIt && (!st.holdCuts || total > hardLimitChars(systemChars, st))) {
-    const target = budgetChars * SHRINK_TO
+    const target = Math.max(budgetChars * SHRINK_DEEP, Math.min(budgetChars * SHRINK_TO, SHRINK_KEEP * (st.charsPerToken || CHARS_PER_TOKEN)))
     while (cut.think < maxThink && total > target) dropThinking(++cut.think)
     while (cut.trim < maxTrim - KEEP_WHOLE && total > target) shorten(++cut.trim)
     while (cut.bare < cut.trim - KEEP_WHOLE && total > target) shorten(++cut.bare, true)
@@ -742,7 +738,6 @@ function shrinkMessages(messages, systemChars, st = {}) {
   st.droppedThinking = dropped
   st.thinkMoved = cut.think > before.think
   st.trimMoved = cut.trim > before.trim || cut.bare > before.bare
-  if (st.thinkMoved || st.trimMoved) st.cutMoves = moves.concat(step).slice(-CUT_MOVES)
   if (st.trimMoved && !st.holdCuts && total > budgetChars * CUT_ENOUGH) {
     st.holdCuts = true
     st.holdStarted = true
@@ -1611,7 +1606,6 @@ const NUDGE_LONG = AUTO + "Your thinking got too long and was cut off. Don't pla
       s.trimCut = ""
       s.bareCut = ""
       s.holdCuts = false
-      s.cutMoves = []
       // Replace Kilo's long built-in summary format ("Objective / Work State / Next Move / Relevant Files"):
       // it is shown in the chat every time and filled the window again. Ours is short.
       // A helper needs other things kept than the main chat: its findings, exact places and what it has changed.

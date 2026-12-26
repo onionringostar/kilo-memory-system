@@ -299,6 +299,21 @@ const chars = msgs.reduce((n, m) => n + m.parts.reduce((k, p) => k + (p.text || 
 ok(chars / 3.2 < 65536 - 16384 - 7000, `20 big file reads are shrunk to fit the window (about ${Math.round(chars / 3.2)} tokens)`)
 ok(/ERROR at the end/.test(msgs[1].parts[0].state.output), "shortened results keep their ending (errors, test results)")
 ok(msgs[msgs.length - 1].parts[0].state.output.length > 11000, "the newest result is kept whole")
+// Kilo summarises at the window minus the output limit: requests use the room up to a little under that, never more
+for (const [w, most] of [[32768, 24576], [65536, 49152], [98304, 81920], [262144, 222822]]) {
+  const file = `${HOME}/settings/model-context.txt`, old = read(file)
+  fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, String(w))
+  const m = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "go" }] }], sid = "room" + w
+  let top = 0, low = 1e9
+  for (let i = 1; i <= 160; i++) {
+    m.push({ info: { id: "g" + i, role: "assistant" }, parts: [{ type: "tool", tool: "bash", state: { status: "completed", input: {}, output: "z".repeat(5000) } }] })
+    const r = structuredClone(m); await h["experimental.chat.messages.transform"]({ sessionID: sid }, { messages: r })
+    const t = r.reduce((n, x) => n + x.parts.reduce((k, p) => k + (p.text || p.state.output).length, 0), 0) / 3.2
+    if (top && t < top) low = Math.min(low, t); top = Math.max(top, t)
+  }
+  fs.writeFileSync(file, old)
+  ok(top < most && (w < 98304 || (top > w * 0.5 && low >= 12000)), `a ${Math.round(w / 1024)}k model uses its room without reaching the summary point (${Math.round(top)} of ${most} tokens, never cut below ${Math.round(low)})`)
+}
 // a shortened reading says which lines are missing, and only shows whole lines
 {
   const L = Array.from({ length: 300 }, (_, i) => `${i + 1}: line number ${i + 1} of the file, with some words in it`)
