@@ -549,14 +549,21 @@ function calibrate(messages, st, systemChars) {
   }
   if (st.sentChars >= 20000 && real > st.fixedTokens) st.charsPerToken = Math.min(4.5, Math.max(1.8, st.sentChars / (real - st.fixedTokens)))
 }
+// A picture costs the model about this many tokens (measured: 972-1024 for a screenshot). Not counting them made a
+// chat with screenshots look far smaller than it was: in one run 24 old screenshots were over a quarter of the chat,
+// none was ever removed, and each re-read of the chat had to look at all of them again.
+const PICTURE_TOKENS = 1000
+const isPicture = (a) => !!a && /^image\//.test(a.mime || "")
+const pictures = (p) => (p.type === "tool" ? ((p.state && p.state.attachments) || []) : p.type === "file" ? [p] : []).filter(isPicture).length
 function partChars(p) {
   if (!p) return 0
+  if (p.type === "file") return pictures(p) * PICTURE_TOKENS * CHARS_PER_TOKEN
   if (p.type === "text" || p.type === "reasoning") return (p.text || "").length
   if (p.type === "tool" && p.state) {
     let n = 0
     try { n += JSON.stringify(p.state.input || {}).length } catch {}
     if (p.state.status === "completed" && typeof p.state.output === "string") n += p.state.output.length
-    return n
+    return n + pictures(p) * PICTURE_TOKENS * CHARS_PER_TOKEN
   }
   return 0
 }
@@ -619,8 +626,22 @@ function markStoppedCommands(messages) {
   }
 }
 
+// An old screenshot or picture the AI opened goes too (the file is still there to open again). Pictures the user
+// attached to a message are not tool results and stay.
+function dropPictures(p) {
+  const n = pictures(p)
+  if (!n) return 0
+  p.state.attachments = p.state.attachments.filter((a) => !isPicture(a))
+  const note = "\n[older picture removed to save space - open the file again if you need it]"
+  p.state.output += note
+  return n * PICTURE_TOKENS * CHARS_PER_TOKEN - note.length
+}
 function shortenOutput(p, bare) {
   if (p.type !== "tool" || !p.state || p.state.status !== "completed" || typeof p.state.output !== "string") return 0
+  const freed = dropPictures(p)
+  return freed + shortenText(p, bare)
+}
+function shortenText(p, bare) {
   const o = p.state.output
   if (bare) {
     if (o.length <= 400) return 0
@@ -645,6 +666,10 @@ const CUT_CHUNK = 6
 // If that does not happen (compaction switched off), HARD_LIMIT still keeps every request inside the model's window.
 const CUT_MOVES = 4, CUT_SPAN = 8
 const HARD_LIMIT = 0.85
+// The same goes for a cut that leaves the chat nearly as big as before: the next one buys a few steps at most and costs
+// a full re-read (some models can't reuse their cache after a change further back). If shortening results can't get the
+// chat below CUT_ENOUGH of the budget, that cut is the last one: the chat grows, cached, until it is summarised.
+const CUT_ENOUGH = 0.75
 function hardLimitChars(systemChars, st) {
   const fixed = st.fixedTokens || TOOL_DEFS_TOKENS + Math.ceil((systemChars || 0) / CHARS_PER_TOKEN)
   return Math.max(12000, (Math.floor(windowTokens() * HARD_LIMIT) - fixed) * (st.charsPerToken || CHARS_PER_TOKEN))
@@ -692,6 +717,10 @@ function shrinkMessages(messages, systemChars, st = {}) {
   st.thinkMoved = cut.think > before.think
   st.trimMoved = cut.trim > before.trim || cut.bare > before.bare
   if (st.thinkMoved || st.trimMoved) st.cutMoves = moves.concat(step).slice(-CUT_MOVES)
+  if (st.trimMoved && !st.holdCuts && total > budgetChars * CUT_ENOUGH) {
+    st.holdCuts = true
+    st.holdStarted = true
+  }
   st.sentChars = total
   st.sentAfter = assistants.length ? id(messages[assistants[assistants.length - 1]], 0) : ""
   return trimmed

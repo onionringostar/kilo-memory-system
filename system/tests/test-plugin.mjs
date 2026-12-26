@@ -328,6 +328,21 @@ ok(firstKept(b2) >= firstKept(b1), "the next request keeps the same start (the c
   ok(breaks > 0 && breaks <= 20, `the start of the chat changes only when a cut moves (${breaks} of 60 requests)`)
   ok(reread / sent < 0.3, `the model server can reuse its cache for most of each request (${Math.round(100 * reread / sent)}% read again)`)
 }
+// old screenshots count as part of the chat and go when it gets too big; the newest and the user's own stay
+{
+  const shot = () => ({ type: "file", mime: "image/png", url: "data:image/png;base64,AAAA" })
+  const look = (i) => ({ info: { id: "p" + i, role: "assistant" }, parts: [{ type: "tool", tool: "read", state: { status: "completed", input: { f: i }, output: "Image read", attachments: [shot()] } }] })
+  const few = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "look" }, shot()] }]
+  for (let i = 1; i <= 10; i++) few.push(look(i))
+  await h["experimental.chat.messages.transform"]({ sessionID: "pic1" }, { messages: few })
+  ok(few.slice(1).every((m) => m.parts[0].state.attachments.length === 1), "a few screenshots stay in the chat")
+  const many = [{ info: { id: "u", role: "user" }, parts: [{ type: "text", text: "look" }, shot()] }]
+  for (let i = 1; i <= 60; i++) many.push(look(i))
+  await h["experimental.chat.messages.transform"]({ sessionID: "pic2" }, { messages: many })
+  const left = many.slice(1).filter((m) => m.parts[0].state.attachments.length).length
+  ok(left < 40 && many[60].parts[0].state.attachments.length === 1, `old screenshots are removed from a full chat, the newest stay (${left} of 60 left)`)
+  ok(many[0].parts.length === 2 && /older picture removed/.test(many[1].parts[0].state.output), "the user's own picture stays, and a removed one says so")
+}
 const o = { output: "z".repeat(50000) }
 await h["tool.execute.after"]({ sessionID: "s1", tool: "read", args: {} }, o)
 ok(o.output.length < 16500, "a single huge tool result is cut")

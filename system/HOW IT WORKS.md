@@ -142,6 +142,10 @@ Compared with before the audit: input re-read uncached 56 % -> 19 %, helper summ
   (36 and 59 minutes of work); the third was briefed with a theory the second had disproved. Now the plugin keeps
   `reports/<time>-<agent>-unfinished.md` up to date while a helper works (its own short texts, files, commands) and removes it
   when the real report arrives. The stopped call, the main chat's memory block and new helpers' background all point to it.
+- **Old pictures and weak cuts** (2026-12-26). Screenshots the AI opened were never removed and not counted: 24 of them
+  were over a quarter of one chat, and every re-read looked at all of them again. They now count (1,000 tokens each) and
+  go with older results; the user's own attached pictures stay. A cut that leaves the chat above 75% of the budget is
+  the last one before the summary. Replay of that run: 11 re-reading cuts -> 9, a quarter fewer tokens re-read.
 - **Cuts that no longer help.** Late in a long chat only things that can't be cut are left, so the cuts moved on nearly
   every request (21 of 31), about a minute of re-reading each. After 4 moves within 8 steps they stop; the chat reaches
   Kilo's own compaction point and is summarised once. `HARD_LIMIT` keeps requests inside the window regardless.
